@@ -1350,7 +1350,7 @@ void TVPBeforeSystemInit()
 				found_dir = tmp_search_dir + TJS_W(">");
 			}
 		}
-		if (!found_dir.length())
+		if (found_dir.length())
 		{
 			TVPProjectDir = TVPNormalizeStorageName(found_dir);
 			TVPSetCurrentDirectory(TVPProjectDir);
