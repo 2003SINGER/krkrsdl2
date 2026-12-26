@@ -34,6 +34,11 @@
 
 #ifndef _WIN32
 #include <unistd.h>
+#include <dirent.h>
+#include <sys/stat.h>
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #endif
 
 #ifdef __EMSCRIPTEN__
@@ -938,16 +943,20 @@ void TVPWindowWindow::SetPaintBoxSize(tjs_int w, tjs_int h)
 			SDL_DestroyTexture(this->texture);
 			this->texture = nullptr;
 		}
-		this->texture = SDL_CreateTexture(this->renderer, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STREAMING, w, h);
-		if (!this->texture)
-		{
-			TVPThrowExceptionMessage(TJS_W("Cannot create texture texture: %1"), ttstr(SDL_GetError()));
-		}
-		this->bitmapCompletion->surface = nullptr;
 		if (this->surface)
 		{
 			SDL_FreeSurface(this->surface);
 			this->surface = nullptr;
+		}
+		this->bitmapCompletion->surface = nullptr;
+		if (w <= 0 || h <= 0)
+		{
+			return;
+		}
+		this->texture = SDL_CreateTexture(this->renderer, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STREAMING, w, h);
+		if (!this->texture)
+		{
+			TVPThrowExceptionMessage(TJS_W("Cannot create texture texture: %1"), ttstr(SDL_GetError()));
 		}
 		this->surface = SDL_CreateRGBSurface(0, w, h, 32, 0x00ff0000, 0x0000ff00, 0x000000ff, 0);
 		if (!this->surface)
@@ -3159,10 +3168,131 @@ TShiftState TVP_TShiftState_From_uint32(tjs_uint32 state)
 	return result;
 }
 
+#if defined(__linux__) && !defined(__ANDROID__)
+extern bool TVPAddFontToFreeType(const ttstr& storage, std::vector<tjs_string>* faces);
+
+static bool TVPIsSupportedFontFile(const std::string &name)
+{
+	if (name.size() < 5) return false;
+	std::string ext = name.substr(name.size() - 4);
+	std::transform(ext.begin(), ext.end(), ext.begin(),
+		[](unsigned char c){ return (char)std::tolower(c); });
+	return (ext == ".otf" || ext == ".ttf" || ext == ".ttc");
+}
+
+static void TVPCollectFontFiles(const std::string &dir, int depth, std::vector<std::string> &out)
+{
+	if (depth > 4) return;
+	DIR *dp = opendir(dir.c_str());
+	if (!dp) return;
+	std::vector<std::string> subdirs;
+	std::vector<std::string> files;
+	while (struct dirent *ent = readdir(dp))
+	{
+		std::string name = ent->d_name;
+		if (name == "." || name == "..") continue;
+		std::string full = dir;
+		if (!full.empty() && full.back() != '/') full += '/';
+		full += name;
+		struct stat st;
+		if (stat(full.c_str(), &st) != 0) continue;
+		if (S_ISDIR(st.st_mode))
+		{
+			subdirs.push_back(full);
+		}
+		else if (S_ISREG(st.st_mode) && TVPIsSupportedFontFile(name))
+		{
+			files.push_back(full);
+		}
+	}
+	closedir(dp);
+	std::sort(files.begin(), files.end());
+	std::sort(subdirs.begin(), subdirs.end());
+	for (const auto &f : files) out.push_back(f);
+	for (const auto &d : subdirs) TVPCollectFontFiles(d, depth + 1, out);
+}
+
+void TVPGetAllFontList(std::vector<tjs_string>& list)
+{
+	static bool loaded = false;
+	static std::vector<tjs_string> cached;
+	if (!loaded)
+	{
+		loaded = true;
+		auto register_file = [](const std::string &path) {
+			tjs_string path_u16;
+			if (!TVPUtf8ToUtf16(path_u16, path)) return;
+			ttstr storage = TVPNormalizeStorageName(ttstr(path_u16.c_str()));
+			std::vector<tjs_string> faces;
+			try {
+				if (TVPAddFontToFreeType(storage, &faces))
+				{
+					for (const auto &f : faces)
+					{
+						if (std::find(cached.begin(), cached.end(), f) == cached.end())
+							cached.push_back(f);
+					}
+				}
+			} catch (...) {
+			}
+		};
+
+		std::vector<std::string> font_files;
+		TVPCollectFontFiles("/usr/share/fonts", 0, font_files);
+		TVPCollectFontFiles("/usr/local/share/fonts", 0, font_files);
+		const char *home = std::getenv("HOME");
+		if (home && home[0] != '\0')
+		{
+			TVPCollectFontFiles(std::string(home) + "/.local/share/fonts", 0, font_files);
+		}
+
+		// Prioritize Noto/CJK fonts first so they fit well within the 64-file cap.
+		std::vector<std::string> cjk_files;
+		std::vector<std::string> other_files;
+		for (const auto &f : font_files)
+		{
+			std::string lower = f;
+			std::transform(lower.begin(), lower.end(), lower.begin(),
+				[](unsigned char c){ return (char)std::tolower(c); });
+			if (lower.find("noto") != std::string::npos || lower.find("cjk") != std::string::npos)
+				cjk_files.push_back(f);
+			else
+				other_files.push_back(f);
+		}
+
+		int registered = 0;
+		const int max_files = 64;
+		for (const auto &f : cjk_files)
+		{
+			if (registered >= max_files) break;
+			register_file(f);
+			registered++;
+		}
+		for (const auto &f : other_files)
+		{
+			if (registered >= max_files) break;
+			register_file(f);
+			registered++;
+		}
+		TVPAddImportantLog(ttstr(TJS_W("(info) Registered system fonts: ")) + ttstr((tjs_int)cached.size()) + ttstr(TJS_W(" face(s)")));
+	}
+	list = cached;
+}
+#else
 void TVPGetAllFontList(std::vector<tjs_string>& list) {}
+#endif
 
 const tjs_char *TVPGetDefaultFontName()
 {
+#if defined(__linux__) && !defined(__ANDROID__)
+	static bool fonts_bootstrapped = false;
+	if (!fonts_bootstrapped)
+	{
+		fonts_bootstrapped = true;
+		std::vector<tjs_string> init_fonts;
+		TVPGetAllFontList(init_fonts);
+	}
+#endif
 	if (!TVPGetCommandLine(TJS_W("-deffont"), nullptr))
 	{
 		TVPSetCommandLine(TJS_W("-deffont"), TJS_W("Noto Sans CJK JP"));
