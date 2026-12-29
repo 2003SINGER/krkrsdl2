@@ -191,7 +191,7 @@ void TVPLoadMessage()
 	TVPSeparatorCR.AssignMessage(TJS_W("\n\n\n==============================================================================\n==============================================================================\n"));
 	TVPDefaultFontName.AssignMessage(TJS_W("DEFAULT_GUI_FONT"));
 	TVPCannotOpenFontFile.AssignMessage(TJS_W("Can't open font file '%1$s'"));
-	TVPFontCannotBeUsed.AssignMessage(TJS_W("Font '%1$s' cannot be used"));
+	TVPFontCannotBeUsed.AssignMessage(TJS_W("Font '%1' cannot be used"));
 	TVPFontRasterizeError.AssignMessage(TJS_W("Font Rasterize error."));
 	TVPBitFieldsNotSupported.AssignMessage(TJS_W("BITFIELDS not supported."));
 	TVPCompressedBmpNotSupported.AssignMessage(TJS_W("Compressed BMP not supported."));
