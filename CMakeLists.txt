@@ -162,6 +162,21 @@ set_source_files_properties(${KRKRSDL2OPUS_SRC} PROPERTIES INCLUDE_DIRECTORIES "
 
 list(APPEND KRKRSDL2COMMON_SRC src/support/roundevenf.c)
 
+# Enable libjpeg-turbo ARM64 NEON SIMD on Linux aarch64
+if(${CMAKE_SYSTEM_NAME} STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+	enable_language(ASM)
+	list(REMOVE_ITEM KRKRSDL2COMMON_SRC external/krkrz/external/libjpeg-turbo/jsimd_none.c)
+	list(APPEND KRKRSDL2COMMON_SRC
+		external/krkrz/external/libjpeg-turbo/simd/jsimd_arm64.c
+		external/krkrz/external/libjpeg-turbo/simd/jsimd_arm64_neon.S
+	)
+	list(APPEND KRKRSDL2_DEFINITIONS WITH_SIMD)
+	set_source_files_properties(
+		external/krkrz/external/libjpeg-turbo/simd/jsimd_arm64.c
+		PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/external/krkrz/external/libjpeg-turbo/simd"
+	)
+endif()
+
 if(${CMAKE_SYSTEM_NAME} STREQUAL "Emscripten")
 list(APPEND KRKRSDL2COMMON_SRC src/plugins/kremscripten.cpp)
 endif()
