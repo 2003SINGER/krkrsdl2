@@ -1,25 +1,41 @@
-# 吉里吉里SDL2 / Kirikiri SDL2
+# Kirikiri SDL2 · X55
 
-吉里吉里SDL2は、macOSやLinuxなど、[SDL2](https://www.libsdl.org/)をサポートするプラットフォームで実行できる[吉里吉里Z](https://krkrz.github.io/)の移植版です。  
+Linux and AArch64 integration fork of [krkrsdl2/krkrsdl2](https://github.com/krkrsdl2/krkrsdl2). Running unmodified commercial games is unsupported.
 
-詳細については、次の Web ページを参照してください: https://krkrsdl2.github.io/krkrsdl2/  
+`x55/main` 集成九项改动及一套无需游戏资源的测试。原版保留在 `main`（`16a5555`）。[原版说明](README.upstream.md) · [英文说明](README.en_US.md) · [许可证](LICENSE)
 
-Kirikiri SDL2 is a port of [Kirikiri Z](https://krkrz.github.io/) that can be run on platforms supporting [SDL2](https://www.libsdl.org/), such as macOS and Linux.  
+## 单项审查
 
-Please visit the following webpage for more information: https://krkrsdl2.github.io/krkrsdl2/en/  
+每个分支都直接从同一原版提交分出。旧的 `pr/01-*`、`pr/02-*` 和 `pr/04-*` 各包含多个改动，保留用于追溯。审查时可直接选择下表的一项。
 
-## 商用ゲームの実行に関する注意 / A note on running commercial games
+| 独立分支 | 改动及注意事项 |
+|---|---|
+| [pr/03-option-use-system-sdl2](https://github.com/2003SINGER/krkrsdl2/tree/pr/03-option-use-system-sdl2) | Linux 可选系统 SDL2，默认关闭。 |
+| [fix/linux-arm64-jpeg](https://github.com/2003SINGER/krkrsdl2/tree/fix/linux-arm64-jpeg) | AArch64 构建选择内置 JPEG 的 NEON 实现。 |
+| [fix/sdl-memory-units](https://github.com/2003SINGER/krkrsdl2/tree/fix/sdl-memory-units) | 先扩宽整数再把 MiB 换算成字节，避免 2048 MiB 起的有符号溢出。需复核缓存预算变化。 |
+| [fix/explicit-project-path](https://github.com/2003SINGER/krkrsdl2/tree/fix/explicit-project-path) | 有效显式路径优先，无效路径保留自动发现结果。 |
+| [fix/dirty-texture-offset](https://github.com/2003SINGER/krkrsdl2/tree/fix/dirty-texture-offset) | 按脏矩形偏移上传纹理，完成后重置更新区域。 |
+| [fix/font-message](https://github.com/2003SINGER/krkrsdl2/tree/fix/font-message) | 字体错误提示使用 TJS 的 `%1` 占位符。 |
+| [fix/zero-paintbox](https://github.com/2003SINGER/krkrsdl2/tree/fix/zero-paintbox) | 绘制区域宽高无效时释放旧 surface。 |
+| [fix/linux-font-discovery](https://github.com/2003SINGER/krkrsdl2/tree/fix/linux-font-discovery) | FreeType 搜索系统和用户字体，优先 Noto/CJK，最多尝试 64 个。 |
+| [fix/linux-case-walk](https://github.com/2003SINGER/krkrsdl2/tree/fix/linux-case-walk) | 中间目录可访问但枚举未命中时继续解析后续路径。覆盖 QEMU 环境，权限及挂载边界仍需验证。 |
 
-このプロジェクトを使用して変更されていない商用ゲームを実行することはサポートされていません。  
-代わりに[Wine](https://www.winehq.org/)または[GameNative](https://gamenative.app/)を使用してください。    
+## Linux 冒烟测试
 
-Running unmodified commercial games using this project is not supported.  
-Please use [Wine](https://www.winehq.org/) or [GameNative](https://gamenative.app/) instead.  
+按原版说明备齐依赖，安装系统 SDL2 开发包、字体、Ninja 和 Xvfb。在仓库根目录执行。
 
-## ライセンス / License
+```sh
+cmake -S . -B build -G Ninja -DOPTION_USE_SYSTEM_SDL2=ON -DCMAKE_BUILD_TYPE=Debug
+cmake --build build --target krkrsdl2 -j4
+xvfb-run -a bash tests/linux-host-smoke.sh build/krkrsdl2
+```
 
-吉里吉里SDL2ソース（`src`ディレクトリ内）のコードは、MITライセンスの下でライセンスされています。 詳細については、`LICENSE`をお読みください。  
-このプロジェクトには、サードパーティのコンポーネントが含まれています (GPL に基づいてライセンスされていません)。詳細については、各コンポーネントのライセンスファイルを参照してください。  
+已有支持 SDL dummy 视频驱动的 ARM64 构建时，可加第二个程序路径。需要 `qemu-aarch64`，默认 sysroot 为 `/usr/aarch64-linux-gnu`，可通过 `ARM_SYSROOT` 覆盖。
 
-The code of the Kirikiri SDL2 source (inside the `src` directory) is licensed under the MIT license. Please read `LICENSE` for more information.  
-This project contains third-party components (not licensed under the GPL). Please view the license file in each component for more information.  
+```sh
+xvfb-run -a bash tests/linux-host-smoke.sh build/krkrsdl2 /path/to/arm64/krkrsdl2
+```
+
+[测试脚本](tests/linux-host-smoke.sh) 在临时目录生成 TJS，每次启动新进程，以退出码 41 表示脚本执行到预期终点。组合源码 `635fcb6` 在 WSL x86-64（系统 SDL2）和 QEMU ARM64（内置 SDL2）通过 10/10 项检查，覆盖脚本、异常、字体枚举、拉丁文字宽度和二进制数组跨架构互读。
+
+这些检查没有覆盖中文缺字、实际 KAG 存档、菜单交互或 X55 真机画面。掌机专用启动器及按作品适配的脚本未包含在此分支中。
