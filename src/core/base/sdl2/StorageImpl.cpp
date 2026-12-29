@@ -401,6 +401,20 @@ void TJS_INTF_METHOD tTVPFileMedia::GetLocallyAccessibleName(ttstr &name)
 			closedir(dirp);
 			if (!found)
 			{
+#if defined(__linux__) && !defined(__ANDROID__)
+				// A directory may be directly accessible but absent from its
+				// parent's listing. Keep resolving case in its children.
+				if (*ptr && !nwalker.empty())
+				{
+					struct stat st;
+					const auto candidate = nnewname + nwalker;
+					if (stat(candidate.c_str(), &st) == 0 && S_ISDIR(st.st_mode))
+					{
+						nnewname = candidate;
+						continue;
+					}
+				}
+#endif
 				nnewname += ptr_cur;
 				break;
 			}
