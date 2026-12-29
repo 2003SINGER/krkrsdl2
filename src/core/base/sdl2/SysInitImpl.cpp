@@ -1350,7 +1350,7 @@ void TVPBeforeSystemInit()
 				found_dir = tmp_search_dir + TJS_W(">");
 			}
 		}
-		if (!found_dir.length())
+		if (found_dir.length())
 		{
 			TVPProjectDir = TVPNormalizeStorageName(found_dir);
 			TVPSetCurrentDirectory(TVPProjectDir);
@@ -1407,33 +1407,34 @@ void TVPBeforeSystemInit()
 			TVPSetCurrentDirectory(TVPProjectDir);
 			TVPNativeProjectDir = dir_utf16;
 		}
-		for (tjs_int i = 1; i < _argc; i += 1)
+	}
+	// Explicit project paths override automatic discovery.
+	for (tjs_int i = 1; i < _argc; i += 1)
+	{
+		if (_wargv[i][0] == TJS_W('-') && _wargv[i][1] == TJS_W('-') && _wargv[i][2] == 0)
 		{
-			if (_wargv[i][0] == TJS_W('-') && _wargv[i][1] == TJS_W('-') && _wargv[i][2] == 0)
-			{
-				break;
-			}
+			break;
+		}
 
-			if (_wargv[i][0] != TJS_W('-'))
+		if (_wargv[i][0] != TJS_W('-'))
+		{
+			ttstr dirbuf = _wargv[i];
+			if (TVPCheckExistentLocalFolder(dirbuf))
 			{
-				ttstr dirbuf = _wargv[i];
-				if (TVPCheckExistentLocalFolder(dirbuf))
-				{
-					dirbuf += TJS_W("/");
-					TVPProjectDirSelected = true;
-				}
-				else if (TVPCheckExistentLocalFile(dirbuf))
-				{
-					dirbuf += TJS_W(">");
-					TVPProjectDirSelected = true;
-				}
-				if (TVPProjectDirSelected)
-				{
-					TVPProjectDir = TVPNormalizeStorageName(dirbuf);
-					TVPSetCurrentDirectory(TVPProjectDir);
-					TVPNativeProjectDir = dirbuf.AsStdString();
-				}
+				dirbuf += TJS_W("/");
 			}
+			else if (TVPCheckExistentLocalFile(dirbuf))
+			{
+				dirbuf += TJS_W(">");
+			}
+			else
+			{
+				continue;
+			}
+			TVPProjectDirSelected = true;
+			TVPProjectDir = TVPNormalizeStorageName(dirbuf);
+			TVPSetCurrentDirectory(TVPProjectDir);
+			TVPNativeProjectDir = dirbuf.AsStdString();
 		}
 	}
 #endif
