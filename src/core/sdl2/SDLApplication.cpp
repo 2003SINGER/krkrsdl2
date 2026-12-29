@@ -938,16 +938,20 @@ void TVPWindowWindow::SetPaintBoxSize(tjs_int w, tjs_int h)
 			SDL_DestroyTexture(this->texture);
 			this->texture = nullptr;
 		}
-		this->texture = SDL_CreateTexture(this->renderer, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STREAMING, w, h);
-		if (!this->texture)
-		{
-			TVPThrowExceptionMessage(TJS_W("Cannot create texture texture: %1"), ttstr(SDL_GetError()));
-		}
-		this->bitmapCompletion->surface = nullptr;
 		if (this->surface)
 		{
 			SDL_FreeSurface(this->surface);
 			this->surface = nullptr;
+		}
+		this->bitmapCompletion->surface = nullptr;
+		if (w <= 0 || h <= 0)
+		{
+			return;
+		}
+		this->texture = SDL_CreateTexture(this->renderer, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STREAMING, w, h);
+		if (!this->texture)
+		{
+			TVPThrowExceptionMessage(TJS_W("Cannot create texture texture: %1"), ttstr(SDL_GetError()));
 		}
 		this->surface = SDL_CreateRGBSurface(0, w, h, 32, 0x00ff0000, 0x0000ff00, 0x000000ff, 0);
 		if (!this->surface)
