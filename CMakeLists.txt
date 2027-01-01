@@ -159,6 +159,13 @@ list(APPEND KRKRSDL2OPUS_SRC ${KRKRSDL2COMMON_SRC})
 list(FILTER KRKRSDL2OPUS_SRC INCLUDE REGEX "^external/krkrz/external/opus")
 set_source_files_properties(${KRKRSDL2OPUS_SRC} PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/external/krkrz/external/opus/silk;${CMAKE_CURRENT_SOURCE_DIR}/external/krkrz/external/opus/silk/fixed;${CMAKE_CURRENT_SOURCE_DIR}/external/krkrz/external/opus/silk/float")
 
+# On macOS the precompiled header defines TARGET_OS_MAC, so FreeType's
+# private zlib skips its Byte typedef. Use the zlib already built into the core.
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    set_property(SOURCE external/krkrz/external/freetype/src/gzip/ftgzip.c
+        APPEND PROPERTY COMPILE_DEFINITIONS FT_CONFIG_OPTION_SYSTEM_ZLIB)
+endif()
+
 list(APPEND KRKRSDL2COMMON_SRC src/support/roundevenf.c)
 
 if(${CMAKE_SYSTEM_NAME} STREQUAL "Emscripten")
