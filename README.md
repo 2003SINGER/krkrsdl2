@@ -4,6 +4,52 @@ Linux and AArch64 integration fork of [krkrsdl2/krkrsdl2](https://github.com/krk
 
 `x55/main` 集成九项改动及一套无需游戏资源的测试。原版保留在 `main`（`16a5555`）。[原版说明](README.upstream.md) · [英文说明](README.en_US.md) · [许可证](LICENSE)
 
+同一目录约定 · [yuris-kernel](https://github.com/2003SINGER/yuris-kernel/blob/dev/portable-launcher/README.md) · [krkrsdl2](https://github.com/2003SINGER/krkrsdl2/blob/dev/portable-kag/README.md) · [artemis-compat](https://github.com/2003SINGER/artemis-compat/blob/docs/portable-games/README.md)
+
+## Windows 从这里开始 · KiriKiri
+
+`dev/portable-kag` 用于桌面 KAG 实验。先确认游戏入口和插件清单。以入口为 `data.xp3` 的工程为例，下面是 macOS SDL2 宿主的参数形式，`ROOT` 指向单作目录。
+
+```sh
+krkrsdl2 "$ROOT/Game/data.xp3" "-datapath=$ROOT/Save/" -debugwin=no
+```
+
+Windows 先核对所用宿主的[启动参数解析](src/core/base/sdl2/SysInitImpl.cpp)和[特殊路径处理](src/core/environ/sdl2/ApplicationSpecialPath.h)，确认 `-datapath=` 作为一个参数传入并保留末尾分隔符。记录实际工程目录、`System.exePath` 和存档落点。Mac 的可执行文件位于 .app 内，脚本用该路径拼资源目录时应检查实际查找位置。
+
+遇到“成员不存在”先找第一条异常和所需插件。当前样本仍缺 `TextRenderBase`，关闭调试窗口后退出码为零也不能证明进了标题。`OPTION_ENABLE_PORTABLE_KAG` 是非 Windows 实验选项。旧版 FreeType 类型兼容属于编译修复，Windows DLL 也无法直接供 Mac 加载。单作脚本可参考 [X55 适配记录](https://github.com/2003SINGER/x55-krkr)，需验证 XP3 与外部资源的实际查找优先级。尚未交付可玩的单作 .app。
+
+## 便携游戏目录
+
+每款游戏独立一个目录。以下是三端共用的目标布局，只放实际用到的启动器和补丁层。
+
+```text
+游戏名/
+├── Game/              原版完整目录，保留原 EXE、插件和资源的相对位置
+├── Save/              玩家存档，升级和回滚时保留
+├── Patches/           可选，按游戏版本维护
+│   ├── common/        多端共用
+│   ├── windows/       Windows
+│   ├── macos/         macOS
+│   └── linux/x55/     X55 专用
+├── 游戏名.exe          Windows 便携启动器（规划）
+├── 游戏名.app          macOS 启动器
+└── 游戏名.sh           X55 启动脚本
+```
+
+**Windows 接入**　已有相同版本的原版时，把完整原版放在 `Game/`，只需另外部署对应运行时、启动器和适用补丁。首次迁移先备份旧档，在副本上验证读写。直接打开 `Game/` 里的原 EXE 仍遵循原存档规则。不同运行时互读验证通过后再共用 `Save/`，否则分子目录隔离。避免多端同时写档。
+
+### 谁加载补丁
+
+**以下是约定，自动加载尚未实现。** 三端启动器都可以调度补丁。以启动器自身所在目录为根（macOS 取 .app 的父目录），用绝对路径逐项传参，支持中文和空格。Windows 可从 `GetModuleFileNameW` 取得启动器路径，避免依赖快捷方式的工作目录。
+
+1. 启动器检查游戏版本、引擎构建和所需能力。按明确列出的补丁及顺序选择 `common`，再选当前平台，最后选设备。X55 依次使用 `common → linux → linux/x55`，普通 Linux 跳过最后一层。只加载声明的文件，禁止路径越界和自动执行目录里的程序。
+2. 引擎通过已有参数或资源查找接口读取选中的文件。同一资源由后层覆盖前层，同层冲突要明确顺序。未覆盖的资源回到 `Game/`。缺少必需补丁、版本不符或宿主无法加载时，报出具体原因并停止。可选项跳过时记录原因。
+3. 每款游戏记录可复现的组合，包括原版版本、引擎提交、补丁版本和顺序。启动日志列出实际生效的层和存档路径。排错时先用测试档禁用全部补丁，再逐层启用。回滚时恢复匹配的运行时和补丁组合，保留玩家档。
+
+**从 X55 迁移**　逐条检查现有脚本。编译依赖、缺失的引擎接口和通用读档修复进引擎仓库，重新构建对应平台。单作脚本或资源修正放该作补丁层，按键和性能参数留在启动器。先验证共用修正，再为确实有差异的平台加覆盖。仓库只提交代码、说明和可分发的测试样例。
+
+**验收**　从其他工作目录启动，检查标题、对话推进、存档、退出重开和读档。再把整个目录移到带空格的中文路径重复测试，核对 `Game/` 没有新增写入。跨端验证用存档副本做 A 存 → B 读写 → A 再读。
+
 ## 单项审查
 
 每个分支都直接从同一原版提交分出。旧的 `pr/01-*`、`pr/02-*` 和 `pr/04-*` 各包含多个改动，保留用于追溯。审查时可直接选择下表的一项。
