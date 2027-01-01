@@ -36,6 +36,7 @@ option(OPTION_ENABLE_CASEINSENSITIVITY "Enable case insensitivity. May malfuncti
 option(OPTION_ENABLE_SDL_THREADS "Enable SDL threads. May be more useful on platforms that do not have a good implementation of std::thread." OFF)
 option(OPTION_ENABLE_EXTERNAL_PLUGINS "Enable external plugins. This will make Plugins.link load a plugin instead of a no-op." ON)
 option(OPTION_USE_SYSTEM_SDL2 "Link against system SDL2 shared library on Linux instead of bundled SDL." OFF)
+option(OPTION_ENABLE_PORTABLE_KAG "Experimental built-in KAGParser and menu compatibility for non-Windows desktop games." OFF)
 option(OPTION_BUILD_MACOS_BUNDLE "Build an application bundle for macOS." ON)
 option(KRKRSDL2_EMSCRIPTEN_ENABLE_JS_FALLBACK "Enable JavaScript fallback for the Emscripten build." OFF)
 option(KRKRSDL2_EMSCRIPTEN_ENABLE_BIGINT "Enable BigInt support for the Emscripten build." ON)
@@ -186,6 +187,14 @@ endif()
 
 if(${CMAKE_SYSTEM_NAME} STREQUAL "Emscripten")
 list(APPEND KRKRSDL2COMMON_SRC src/plugins/kremscripten.cpp)
+endif()
+
+if(OPTION_ENABLE_PORTABLE_KAG)
+    if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Darwin|Linux)$")
+        message(FATAL_ERROR "Portable KAG compatibility currently supports macOS and Linux")
+    endif()
+    list(APPEND KRKRSDL2COMMON_SRC src/plugins/kagparser/KAGParser.cpp)
+    list(APPEND KRKRSDL2_DEFINITIONS KRKRSDL2_ENABLE_PORTABLE_KAG)
 endif()
 
 list(APPEND KRKRSDL2_DEFINITIONS

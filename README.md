@@ -39,3 +39,11 @@ xvfb-run -a bash tests/linux-host-smoke.sh build/krkrsdl2 /path/to/arm64/krkrsdl
 [测试脚本](tests/linux-host-smoke.sh) 在临时目录生成 TJS，每次启动新进程，以退出码 41 表示脚本执行到预期终点。组合源码 `635fcb6` 在 WSL x86-64（系统 SDL2）和 QEMU ARM64（内置 SDL2）通过 10/10 项检查，覆盖脚本、异常、字体枚举、拉丁文字宽度和二进制数组跨架构互读。
 
 这些检查没有覆盖中文缺字、实际 KAG 存档、菜单交互或 X55 真机画面。掌机专用启动器及按作品适配的脚本未包含在此分支中。
+
+## 桌面开发分支的 KAG 实验
+
+CMake 选项 `OPTION_ENABLE_PORTABLE_KAG` 默认关闭。开启后在 macOS 和桌面 Linux 上内置 KAGParser，提供基本的 MenuItem 对象和 Window.menu 兼容属性。菜单弹出、滚动条等操作尚未实现原生交互。只在 macOS arm64 验证开关构建。内置解析器测试使用 `-DOPTION_ENABLE_EXTERNAL_PLUGINS=OFF`，未验证与外部同名插件并用。
+
+代码沿用 [x55-krkr](https://github.com/2003SINGER/x55-krkr) 的补丁 06（菜单部分）和 07（基于 [KAGParser](https://github.com/krkrsdl2/KAGParser) 的静态集成），保留原作者声明。此开关不实现 Windows 的 TextRenderBase、WIN32Dialog 或 getSample 接口。目录加载和菜单测试通过不能证明特定商业游戏可以运行。
+
+在已登录的桌面运行 `python3 tests/portable-kag.py <开启版二进制> <关闭版二进制>`，验证解析器可实例化、菜单子项增删以及默认构建未注入兼容对象。

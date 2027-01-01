@@ -9,6 +9,10 @@
 // "Window" TJS Class implementation
 //---------------------------------------------------------------------------
 #include "tjsCommHead.h"
+#ifdef KRKRSDL2_ENABLE_PORTABLE_KAG
+#include <cstdlib>
+#include "ScriptMgnIntf.h"
+#endif
 
 //#define DIRECTDRAW_VERSION 0x0300
 //#include <ddraw.h>
@@ -2417,6 +2421,62 @@ TJS_BEGIN_NATIVE_PROP_DECL(displayRotate)
 	TJS_DENY_NATIVE_PROP_SETTER
 }
 TJS_END_NATIVE_PROP_DECL_OUTER(cls, displayRotate)
+//---------------------------------------------------------------------------
+#ifdef KRKRSDL2_ENABLE_PORTABLE_KAG
+TJS_BEGIN_NATIVE_PROP_DECL(menu)
+{
+	TJS_BEGIN_NATIVE_PROP_GETTER
+	{
+		if (result)
+		{
+			const char *no_shim = std::getenv("X55_NO_COMPAT_SHIM");
+			if (!no_shim || no_shim[0] != '1')
+			{
+				tTJSVariant v;
+				TVPExecuteExpression(TJS_W("typeof global.MenuItem != 'undefined' ? (typeof global.__x55_root_menu == 'undefined' ? (global.__x55_root_menu = new MenuItem(null, '')) : global.__x55_root_menu) : void"), &v);
+				*result = v;
+				return TJS_S_OK;
+			}
+			result->Clear();
+		}
+		return TJS_S_OK;
+	}
+	TJS_END_NATIVE_PROP_GETTER
+
+	TJS_BEGIN_NATIVE_PROP_SETTER
+	{
+		return TJS_S_OK;
+	}
+	TJS_END_NATIVE_PROP_SETTER
+}
+TJS_END_NATIVE_PROP_DECL_OUTER(cls, menu)
+#ifndef USE_OBSOLETE_FUNCTIONS
+TJS_BEGIN_NATIVE_PROP_DECL(innerSunken)
+{
+	TJS_BEGIN_NATIVE_PROP_GETTER { if (result) *result = false; return TJS_S_OK; } TJS_END_NATIVE_PROP_GETTER
+	TJS_BEGIN_NATIVE_PROP_SETTER { return TJS_S_OK; } TJS_END_NATIVE_PROP_SETTER
+}
+TJS_END_NATIVE_PROP_DECL_OUTER(cls, innerSunken)
+TJS_BEGIN_NATIVE_PROP_DECL(showScrollBars)
+{
+	TJS_BEGIN_NATIVE_PROP_GETTER { if (result) *result = false; return TJS_S_OK; } TJS_END_NATIVE_PROP_GETTER
+	TJS_BEGIN_NATIVE_PROP_SETTER { return TJS_S_OK; } TJS_END_NATIVE_PROP_SETTER
+}
+TJS_END_NATIVE_PROP_DECL_OUTER(cls, showScrollBars)
+TJS_BEGIN_NATIVE_PROP_DECL(layerLeft)
+{
+	TJS_BEGIN_NATIVE_PROP_GETTER { if (result) *result = 0; return TJS_S_OK; } TJS_END_NATIVE_PROP_GETTER
+	TJS_BEGIN_NATIVE_PROP_SETTER { return TJS_S_OK; } TJS_END_NATIVE_PROP_SETTER
+}
+TJS_END_NATIVE_PROP_DECL_OUTER(cls, layerLeft)
+TJS_BEGIN_NATIVE_PROP_DECL(layerTop)
+{
+	TJS_BEGIN_NATIVE_PROP_GETTER { if (result) *result = 0; return TJS_S_OK; } TJS_END_NATIVE_PROP_GETTER
+	TJS_BEGIN_NATIVE_PROP_SETTER { return TJS_S_OK; } TJS_END_NATIVE_PROP_SETTER
+}
+TJS_END_NATIVE_PROP_DECL_OUTER(cls, layerTop)
+#endif
+#endif
 //---------------------------------------------------------------------------
 
 #if 0

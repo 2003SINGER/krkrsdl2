@@ -33,6 +33,9 @@
 #include "tjsError.h"
 #include "PluginImpl.h"
 #include "SystemIntf.h"
+#ifdef KRKRSDL2_ENABLE_PORTABLE_KAG
+#include "kagparser/KAGParser.h"
+#endif
 
 #include "Exception.h"
 #if 0
@@ -494,6 +497,79 @@ bool tTVPApplication::StartApplication( int argc, tjs_char* argv[] ) {
 		image_load_thread_->StartTread();
 #endif
 
+#ifdef KRKRSDL2_ENABLE_PORTABLE_KAG
+		if(TVPProjectDirSelected)
+		{
+			iTJSDispatch2 *global = TVPGetScriptDispatch();
+			if(global)
+			{
+				tTJSVariant existing;
+				if(TJS_FAILED(global->PropGet(TJS_MEMBERMUSTEXIST, TJS_W("KAGParser"), nullptr, &existing, global)))
+				{
+					iTJSDispatch2 *kag_cls = TVPCreateNativeClass_KAGParser();
+					if(kag_cls)
+					{
+						tTJSVariant val(kag_cls);
+						kag_cls->Release();
+						global->PropSet(TJS_MEMBERENSURE, TJS_W("KAGParser"), nullptr, &val, global);
+						TVPAddImportantLog(ttstr(TJS_W("(info) [x55-compat] Registered built-in KAGParser native class")));
+					}
+				}
+				global->Release();
+			}
+			static const tjs_char *kX55CompatShim = TJS_W(
+				"if (typeof global.MenuItem == 'undefined') {\n"
+				"  class MenuItem {\n"
+				"    var children = [];\n"
+				"    var caption = '';\n"
+				"    var visible = true;\n"
+				"    var enabled = true;\n"
+				"    var checked = false;\n"
+				"    var group = 0;\n"
+				"    var radio = false;\n"
+				"    var shortcut = '';\n"
+				"    var index = 0;\n"
+				"    var parent = null;\n"
+				"    var root = null;\n"
+				"    var window = null;\n"
+				"    var onClick = null;\n"
+				"    function MenuItem(win, cap = '') {\n"
+				"      window = win;\n"
+				"      caption = cap;\n"
+				"      root = this;\n"
+				"    }\n"
+				"    function finalize() {}\n"
+				"    function add(item) {\n"
+				"      if (item !== null && item !== void) {\n"
+				"        item.parent = this;\n"
+				"        item.root = root;\n"
+				"        item.index = children.count;\n"
+				"        children.add(item);\n"
+				"      }\n"
+				"    }\n"
+				"    function insert(item, idx = 0) {\n"
+				"      if (item !== null && item !== void) {\n"
+				"        item.parent = this;\n"
+				"        item.root = root;\n"
+				"        children.insert(idx, item);\n"
+				"      }\n"
+				"    }\n"
+				"    function remove(item) {\n"
+				"      var i = children.find(item);\n"
+				"      if (i >= 0) children.erase(i);\n"
+				"    }\n"
+				"    function popup(flags = 0, x = 0, y = 0) {}\n"
+				"  }\n"
+				"}\n"
+			);
+			try {
+				TVPExecuteScript(ttstr(kX55CompatShim));
+				TVPAddImportantLog(ttstr(TJS_W("(info) [x55-compat] Installed MenuItem no-op shim")));
+			} catch (...) {
+				TVPAddImportantLog(ttstr(TJS_W("(warning) [x55-compat] Failed to install MenuItem shim")));
+			}
+		}
+#endif
 		if(TVPProjectDirSelected) TVPInitializeStartupScript();
 
 #if 0
