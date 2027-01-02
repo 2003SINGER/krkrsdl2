@@ -66,6 +66,10 @@
 tjs_string TVPNativeProjectDir;
 tjs_string TVPNativeDataPath;
 bool TVPProjectDirSelected = false;
+// Unified diagnostic mode (see README): the process never shows/activates a
+// window and writes its saves only to an explicitly supplied test directory.
+bool TVPDiagnosticMode = false;
+tjs_string TVPDiagnosticSaveDir;
 //---------------------------------------------------------------------------
 
 //---------------------------------------------------------------------------
@@ -1415,6 +1419,13 @@ void TVPBeforeSystemInit()
 		{
 			break;
 		}
+		// --test-save-dir takes a separate path argument; it must never be
+		// mistaken for the project directory (the test directory usually exists).
+		if (!TJS_strcmp(_wargv[i], TJS_W("--test-save-dir")))
+		{
+			i += 1;
+			continue;
+		}
 
 		if (_wargv[i][0] != TJS_W('-'))
 		{
@@ -1891,8 +1902,57 @@ static void PushConfigFileOptions(const std::vector<std::string> * options)
 	}
 }
 //---------------------------------------------------------------------------
+// Parse the cross-engine diagnostic contract:
+//   --diagnostic --test-save-dir DIR   (or --test-save-dir=DIR)
+// Both must be supplied together. Unknown extra options stay with the normal
+// engine parser; this helper only extracts the diagnostic safety options.
+static bool TVPDiagnosticOptionsParsed = false;
+static void TVPInitDiagnosticOptions()
+{
+	if (TVPDiagnosticOptionsParsed) return;
+	TVPDiagnosticOptionsParsed = true;
+	bool diagnostic = false, haveDir = false, missingValue = false, duplicate = false;
+	tjs_string dir;
+	static const tjs_char *const kDirEq = TJS_W("--test-save-dir=");
+	const size_t kDirEqLen = TJS_strlen(kDirEq);
+	for (int i = 1; i < _argc && _wargv[i]; i++)
+	{
+		const tjs_char *arg = _wargv[i];
+		if (!TJS_strcmp(arg, TJS_W("--"))) break;
+		if (!TJS_strcmp(arg, TJS_W("--diagnostic")))
+		{
+			diagnostic = true;
+		}
+		else if (!TJS_strncmp(arg, kDirEq, kDirEqLen))
+		{
+			if (haveDir) { duplicate = true; break; }
+			dir = arg + kDirEqLen;
+			haveDir = true;
+		}
+		else if (!TJS_strcmp(arg, TJS_W("--test-save-dir")))
+		{
+			if (i + 1 >= _argc || !_wargv[i + 1] || !_wargv[i + 1][0]) { missingValue = true; break; }
+			if (haveDir) { duplicate = true; break; }
+			dir = _wargv[++i];
+			haveDir = true;
+		}
+	}
+	if (missingValue || duplicate || (diagnostic != haveDir) || (diagnostic && dir.empty()))
+	{
+		fprintf(stderr, "krkrsdl2: usage: --diagnostic --test-save-dir DIR (both are required together; DIR must be non-empty)\n");
+		fflush(stderr);
+		exit(2);
+	}
+	if (diagnostic)
+	{
+		TVPDiagnosticMode = true;
+		TVPDiagnosticSaveDir = dir;
+	}
+}
+
 static void TVPInitProgramArgumentsAndDataPath(bool stop_after_datapath_got)
 {
+	TVPInitDiagnosticOptions();
 	if(!TVPProgramArgumentsInit)
 	{
 		TVPProgramArgumentsInit = true;
@@ -1924,6 +1984,23 @@ static void TVPInitProgramArgumentsAndDataPath(bool stop_after_datapath_got)
 			if(TVPGetCommandLine(TJS_W("-datapath"), &val))
 				config_datapath = ((ttstr)val).AsStdString();
 			TVPNativeDataPath = ApplicationSpecialPath::GetDataPathDirectory(config_datapath, ExePath());
+			if (TVPDiagnosticMode)
+			{
+				// Never resolve normal Save for writes: every save/log path below
+				// uses TVPNativeDataPath, which now points at the test directory.
+				tjs_string diagnostic_path = TVPDiagnosticSaveDir;
+				if (!diagnostic_path.empty())
+				{
+					const tjs_char last = diagnostic_path[diagnostic_path.size() - 1];
+					if (last != TJS_W('/') && last != TJS_W('\\'))
+						diagnostic_path += TJS_W("/");
+				}
+				TVPNativeDataPath = diagnostic_path;
+#ifdef SDL_HINT_MAC_BACKGROUND_APP
+				SDL_SetHintWithPriority(SDL_HINT_MAC_BACKGROUND_APP, "1", SDL_HINT_OVERRIDE);
+#endif
+				TVPAddImportantLog(ttstr(TJS_W("(info) [diagnostic] window hidden; test save directory: ")) + ttstr(TVPNativeDataPath));
+			}
 
 			if(stop_after_datapath_got) return;
 

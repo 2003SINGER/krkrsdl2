@@ -738,6 +738,14 @@ TVPWindowWindow::TVPWindowWindow(tTJSNI_Window *w)
 
 	if (!SDL_WasInit(SDL_INIT_VIDEO))
 	{
+#ifdef SDL_HINT_MAC_BACKGROUND_APP
+		if (TVPDiagnosticMode)
+		{
+			// Keep the process out of the Dock/menu-bar activation path before
+			// Cocoa creates NSApplication and finishes launching.
+			SDL_SetHintWithPriority(SDL_HINT_MAC_BACKGROUND_APP, "1", SDL_HINT_OVERRIDE);
+		}
+#endif
 		if (SDL_Init(SDL_INIT_VIDEO) < 0)
 		{
 			TVPThrowExceptionMessage(TJS_W("Cannot initialize SDL video subsystem: %1"), ttstr(SDL_GetError()));
@@ -792,6 +800,8 @@ TVPWindowWindow::TVPWindowWindow(tTJSNI_Window *w)
 #ifdef _WIN32
 	window_flags |= SDL_WINDOW_HIDDEN;
 #endif
+	if (TVPDiagnosticMode)
+		window_flags |= SDL_WINDOW_HIDDEN;
 
 	this->window = SDL_CreateWindow("krkrsdl2", new_window_x, new_window_y, new_window_w, new_window_h, window_flags);
 	if (!this->window)
@@ -1036,6 +1046,8 @@ void TVPWindowWindow::TranslateDrawAreaToWindow(int &x, int &y)
 
 bool TVPWindowWindow::GetFormEnabled()
 {
+	if (TVPDiagnosticMode)
+		return this->isVisible;
 	return (!!this->window && !!(SDL_GetWindowFlags(this->window) & SDL_WINDOW_SHOWN));
 }
 void TVPWindowWindow::SetDefaultMouseCursor()
@@ -1215,6 +1227,8 @@ void TVPWindowWindow::BringToFront()
 		}
 		_currentWindowWindow = this;
 	}
+	if (TVPDiagnosticMode)
+		return;
 	if (this->window)
 	{
 		SDL_RaiseWindow(this->window);
@@ -1245,11 +1259,21 @@ void TVPWindowWindow::ShowWindowAsModal()
 }
 bool TVPWindowWindow::GetVisible()
 {
+	if (TVPDiagnosticMode)
+		return this->isVisible;
 	return (!this->visibilityHasInitialized) ? this->isVisible : (!!this->window && !!(SDL_GetWindowFlags(this->window) & SDL_WINDOW_SHOWN));
 }
 void TVPWindowWindow::SetVisible(bool visible)
 {
 	this->isVisible = visible;
+	if (TVPDiagnosticMode)
+	{
+		// The window may exist for rendering/animation, but it is never ordered
+		// front, shown, raised or made key in diagnostic mode.
+		if (this->window)
+			SDL_HideWindow(this->window);
+		return;
+	}
 	if (!this->visibilityHasInitialized)
 	{
 		return;
@@ -1283,7 +1307,7 @@ void TVPWindowWindow::SetVisible(bool visible)
 void TVPWindowWindow::SetFullScreenMode(bool fullscreen)
 {
 #ifndef KRKRSDL2_WINDOW_SIZE_IS_LAYER_SIZE
-	if (this->window)
+	if (this->window && !TVPDiagnosticMode)
 	{
 		SDL_SetWindowFullscreen(this->window, fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
 	}

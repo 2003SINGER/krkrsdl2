@@ -31,6 +31,27 @@ Windows 先核对所用宿主的[启动参数解析](src/core/base/sdl2/SysInitI
 - 修复：将 `KRKRSDL2_RENDERER_FULL_UPDATES` 的启用条件扩展为 `__linux__ || __APPLE__`。full 路径每帧清空整个目标并绘制完整纹理；纹理本身跨帧保留最后一次局部上传的结果，因此不再依赖 Present 后 backbuffer 的内容。Linux 行为不变，其他平台未改动。
 - 验证：重新构建**非 diag** 运行时时已移除所有 `KR_DIAG` / 自动点击 / 最终帧采样代码；`tests/portable-kag.py` 在 ON 构建与匹配的 OFF 构建上均通过。受“不要抢占前台焦点”的约束，全部对照测试均使用隐藏窗口，没有做受控的可见窗口/肉眼验收；正式 App 的实际显示与全屏/缩放路径仍待检查。
 
+### 诊断模式、独立测试存档与 Launcher 参数（2027-01-02）
+
+三个引擎统一的诊断约定如下（KiriKiri 实现于 `SysInitImpl.cpp`、`SDLApplication.cpp` 与 `tools/portable/Launcher.swift`）：
+
+- 引擎参数 `--diagnostic` 必须与 `--test-save-dir DIR` 同时给出（`--test-save-dir=DIR` 也支持）；缺一、空路径或重复给目录会打印用法并以退出码 2 结束，不会启动游戏或创建存档。
+- 诊断模式下窗口以 `SDL_WINDOW_HIDDEN` 创建，并设置 SDL 的 macOS 后台应用提示；`SetVisible`/`BringToFront` 不调用 show/raise/activate，也不会进入全屏。窗口仅存在于进程内用于渲染与脚本运行。所有存档/日志都改写到你给 `--test-save-dir` 的目录，正常的 `-datapath` 路径不会被创建或写入（已用“同时给普通 `-datapath` 和测试目录”的对照验证）。
+- Launcher：
+  - `--diagnostic` 固定使用游戏根目录的 `Save-test/`；执行的 argv 中 `-datapath` 也指向 `Save-test/`，并追加 `--diagnostic --test-save-dir=<root>/Save-test/`，普通 `Save/` 完全不参与。诊断运行只创建/检查 `Save-test/`。
+  - `--check-paths` 只打印即将执行的 argv 并退出 0（不创建目录）；`--diagnostic --check-paths` 显示诊断 argv；`--help`/`-h` 打印用法并退出 0。
+  - 未知参数与多余位置参数在创建目录、启动引擎或弹窗之前直接打印错误与用法，退出码 2；macOS 的 `-psn_*` 会被忽略。诊断/检查参数模式下的运行错误只写 stderr，不弹 NSAlert。正常双击启动仍使用 `Save/`。
+- 示例（隐藏运行并只写测试档）：
+
+```sh
+ROOT=/path/to/游戏目录
+"$ROOT/游戏.app/Contents/MacOS/Launcher" --diagnostic --check-paths
+"$ROOT/游戏.app/Contents/MacOS/Launcher" --diagnostic   # 后台隐藏运行，终止后结束
+# 或直接调用引擎（同样必须成对使用）：
+"$ROOT/游戏.app/Contents/MacOS/krkrsdl2" "$ROOT/Game/data.xp3" \
+  "-datapath=$ROOT/Save/" --diagnostic "--test-save-dir=$ROOT/Save-test/" -debugwin=no ...
+```
+
 构建（macOS）：
 
 ```sh

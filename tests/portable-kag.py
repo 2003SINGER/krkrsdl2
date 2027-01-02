@@ -72,3 +72,51 @@ for binary, script in [(on, probe), (off, control)]:
         if list(folder.glob("*.console.log")):
             raise SystemExit("unexpected console log in save directory")
         print(f"{binary} passed")
+
+
+def test_diagnostic(binary):
+    """Diagnostic mode must stay hidden and redirect all writes to the test dir."""
+    marker = """
+var rows = ["test"];
+rows.save(System.dataPath + "check.cfu");
+System.exit(41);
+"""
+    with tempfile.TemporaryDirectory(prefix="KAG diag ") as temp:
+        folder = Path(temp).resolve()
+        (folder / "startup.tjs").write_text(marker, encoding="ascii")
+        normal = folder / "normal-save"
+        normal.mkdir()
+        # Both --test-save-dir=DIR and the separate argument form must redirect
+        # saves. The second form pre-creates its directory, ensuring it is not
+        # mistaken for the project directory.
+        for label, extra in (
+            ("equals", ["--diagnostic", f"--test-save-dir={folder / 'test-save'}/"]),
+            ("separate", ["--diagnostic", "--test-save-dir", str(folder / "test save 2")]),
+        ):
+            test_dir = folder / ("test-save" if label == "equals" else "test save 2")
+            if label == "separate":
+                test_dir.mkdir()
+            result = subprocess.run(
+                [Path(binary).resolve(), folder, f"-datapath={normal}/", *extra, "-debugwin=no"],
+                cwd=folder, timeout=20)
+            if result.returncode != 41:
+                raise SystemExit(f"diagnostic {label}: {binary} returned {result.returncode}, expected 41")
+            if not (test_dir / "check.cfu").exists():
+                raise SystemExit(f"diagnostic {label}: marker was not written to the test save directory")
+            if (normal / "check.cfu").exists() or list(normal.iterdir()):
+                raise SystemExit(f"diagnostic {label}: normal save directory was written")
+            print(f"{binary} diagnostic ({label}) passed")
+        for label, extra in (
+            ("missing-test-dir", ["--diagnostic"]),
+            ("test-dir-without-diagnostic", ["--test-save-dir", str(folder / "other")]),
+            ("empty-test-dir", ["--diagnostic", "--test-save-dir="]),
+        ):
+            result = subprocess.run(
+                [Path(binary).resolve(), folder, f"-datapath={normal}/", *extra, "-debugwin=no"],
+                cwd=folder, timeout=20)
+            if result.returncode != 2:
+                raise SystemExit(f"diagnostic {label}: {binary} returned {result.returncode}, expected 2")
+            print(f"{binary} diagnostic rejection ({label}) passed")
+
+
+test_diagnostic(on)

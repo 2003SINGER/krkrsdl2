@@ -18,6 +18,9 @@ extern void TVPInitializeBaseSystems();
 
 extern tjs_string TVPNativeProjectDir;
 extern tjs_string TVPNativeDataPath;
+// Diagnostic/test mode: hidden window + explicit isolated test-save directory.
+extern bool TVPDiagnosticMode;
+extern tjs_string TVPDiagnosticSaveDir;
 
 extern bool TVPProjectDirSelected;
 extern void TVPEnsureDataPathDirectory();
