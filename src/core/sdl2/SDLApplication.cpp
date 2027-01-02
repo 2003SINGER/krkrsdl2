@@ -1376,6 +1376,50 @@ void TVPWindowWindow::SetCaption(const tjs_string & v)
 	}
 	SDL_SetWindowTitle(this->window, v_utf8.c_str());
 }
+#ifndef KRKRSDL2_WINDOW_SIZE_IS_LAYER_SIZE
+// Some KAG titles request their native resolution (e.g. 1920x1080) as the
+// window size.  On a smaller desktop macOS silently clamps that request to
+// the screen, leaving a window that covers the whole display and overflows
+// the visible work area.  Fit oversized requests to the usable desktop while
+// preserving the game's aspect ratio; the SDL renderer already scales the
+// logical game surface into the window and translates mouse coordinates.
+static bool TVPFitWindowSizeToDisplay(SDL_Window *window, int &w, int &h)
+{
+	if (!window || w <= 0 || h <= 0) return false;
+	int display = SDL_GetWindowDisplayIndex(window);
+	if (display < 0) display = 0;
+	SDL_Rect usable = {0, 0, 0, 0};
+	if (SDL_GetDisplayUsableBounds(display, &usable) != 0 || usable.w <= 0 || usable.h <= 0)
+		return false;
+	int top = 0, left = 0, bottom = 0, right = 0;
+	SDL_GetWindowBordersSize(window, &top, &left, &bottom, &right);
+	if (top < 0) top = 0;
+	if (left < 0) left = 0;
+	if (bottom < 0) bottom = 0;
+	if (right < 0) right = 0;
+	// Windowed mode should stay a window, not fill the desktop: fit an
+	// oversized request into 80% of the usable work area (including borders).
+	const int max_w = (usable.w * 4) / 5 - left - right;
+	const int max_h = (usable.h * 4) / 5 - top - bottom;
+	if (max_w <= 0 || max_h <= 0) return false;
+	if (w <= max_w && h <= max_h) return false;
+	const double scale_x = (double)max_w / (double)w;
+	const double scale_y = (double)max_h / (double)h;
+	const double scale = scale_x < scale_y ? scale_x : scale_y;
+	int fw = (int)((double)w * scale + 0.5);
+	int fh = (int)((double)h * scale + 0.5);
+	if (fw < 1) fw = 1;
+	if (fh < 1) fh = 1;
+	TVPAddLog(ttstr("(info) Window fit: requested ") + ttstr((tjs_int)w) + ttstr("x") + ttstr((tjs_int)h) +
+		ttstr(", fitting to ") + ttstr((tjs_int)fw) + ttstr("x") + ttstr((tjs_int)fh) +
+		ttstr(" (usable ") + ttstr((tjs_int)usable.w) + ttstr("x") + ttstr((tjs_int)usable.h) +
+		ttstr(", borders T/B/L/R ") + ttstr((tjs_int)top) + ttstr("/") + ttstr((tjs_int)bottom) +
+		ttstr("/") + ttstr((tjs_int)left) + ttstr("/") + ttstr((tjs_int)right) + ttstr(")"));
+	w = fw;
+	h = fh;
+	return true;
+}
+#endif
 void TVPWindowWindow::SetWidth(tjs_int w)
 {
 #ifndef KRKRSDL2_WINDOW_SIZE_IS_LAYER_SIZE
@@ -1433,7 +1477,12 @@ void TVPWindowWindow::SetSize(tjs_int w, tjs_int h)
 #ifndef KRKRSDL2_WINDOW_SIZE_IS_LAYER_SIZE
 	if (this->window)
 	{
+		const bool fitted = TVPFitWindowSizeToDisplay(this->window, w, h);
 		SDL_SetWindowSize(this->window, w, h);
+		if (fitted)
+		{
+			SDL_SetWindowPosition(this->window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+		}
 		if (!this->renderer && this->surface)
 		{
 			this->bitmapCompletion->surface = nullptr;

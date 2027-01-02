@@ -519,6 +519,18 @@ bool tTVPApplication::StartApplication( int argc, tjs_char* argv[] ) {
                 TVPRegisterPortableImageHandlers();
                 extern void RegisterPortableScripts(iTJSDispatch2 *);
                 RegisterPortableScripts(global);
+				static const tjs_char *kLayerClipShim = TJS_W(
+					"if (typeof Layer != 'undefined' && typeof Layer.clipAlphaRect == 'undefined') {\n"
+					"  Layer.clipAlphaRect = function(dleft, dtop, src, sleft, stop, swidth, sheight, clear) {\n"
+					"    return global._portableClipAlphaRect(this, dleft, dtop, src, sleft, stop, swidth, sheight, clear);\n"
+					"  };\n"
+					"}\n"
+				);
+				try {
+					TVPExecuteScript(ttstr(kLayerClipShim));
+				} catch (...) {
+					TVPAddImportantLog(ttstr(TJS_W("(warning) [portable] Failed to install Layer.clipAlphaRect shim")));
+				}
 #ifdef KRKRSDL2_PORTABLE_PSB
                 extern void RegisterPortablePsb(iTJSDispatch2 *);
                 RegisterPortablePsb(global);
