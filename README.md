@@ -22,6 +22,15 @@ Windows 先核对所用宿主的[启动参数解析](src/core/base/sdl2/SysInitI
 
 `dev/portable-kag` 已在 macOS 上用**非 diag** 的 `krkrsdl2` 封装出可玩 App（位于游戏目录的 `【KR】野良与皇女与流浪猫之心2.app`），`diag` 的自动点击和截图代码没有进入 App。启动器按上方目录约定工作：App 父目录为根，`Game/` 原样保留，`Save/` 为存档，`Patches/common/` 放兼容脚本与由 PIMG/PSB 资源转出的 PNG。`Contents/Resources/init.tjs` 只加载 `-portable-assets` 下的 `kag.tjs`、`TextRenderBase.tjs`、`compat.tjs`，不扫描游戏目录中的其他脚本。
 
+### macOS Metal 局部刷新黑块修复（P0）
+
+正式 App 之前使用 12:48 构建的旧运行时，仍走“局部矩形更新”路径。现场复现与修复记录（2027-01-02）：
+
+- 根因：`KRKRSDL2_RENDERER_FULL_UPDATES` 此前只在 `__linux__` 定义。SDL 规范规定 `SDL_RenderPresent` 之后 backbuffer 内容失效；macOS 的 Metal renderer 确实不保留上一帧。非 full 路径只在 dirty rect 恰好覆盖整个逻辑画面时才清屏，否则仅上传并绘制 dirty rect，下一帧的其余区域就会读到陈旧或全黑的 backbuffer。
+- 证据：在隐藏窗口、强制真实窗口尺寸 1280×803（逻辑 1920×1080）下，用 `SDL_RenderReadPixels` 在 `SDL_RenderPresent` 前采样最终渲染目标，并保存同帧 CPU surface 作为对照。`diag`（修复前）在 224 帧里，帧 157、171、180、181、182 出现整行 1280 像素宽、9 像素高的纯黑带（输出 y=471–479），而 CPU surface 同一区域有正常画面；`diag-full`（同一源码定义 `KRKRSDL2_RENDERER_FULL_UPDATES`）在 221 帧里没有该黑带。两轮都覆盖标题、点击进入正文和正文推进。用户删除的原始五张截图无法复查；本次自动流程稳定复现的是同一 backbuffer 失效机制下的全宽黑带，截图中更大的底部缺口没有在本次 56 秒流程中逐一复现。
+- 修复：将 `KRKRSDL2_RENDERER_FULL_UPDATES` 的启用条件扩展为 `__linux__ || __APPLE__`。full 路径每帧清空整个目标并绘制完整纹理；纹理本身跨帧保留最后一次局部上传的结果，因此不再依赖 Present 后 backbuffer 的内容。Linux 行为不变，其他平台未改动。
+- 验证：重新构建**非 diag** 运行时时已移除所有 `KR_DIAG` / 自动点击 / 最终帧采样代码；`tests/portable-kag.py` 在 ON 构建与匹配的 OFF 构建上均通过。受“不要抢占前台焦点”的约束，本次没有启动可见窗口或正式 App 做最终肉眼验收，正式 App 的实际显示与全屏/缩放路径仍待用户在后台限制解除后检查。
+
 构建（macOS）：
 
 ```sh
@@ -33,7 +42,7 @@ cmake -S . -B "$B/kag-on" \
 cmake --build "$B/kag-on" --target krkrsdl2 -j6
 ```
 
-打包时把 [init.tjs](tools/portable/init.tjs) 放进 App 的 `Contents/Resources/`，签名前核对脚本加载顺序。默认关闭控制台文件日志。诊断时使用独立存档目录。正式启动器在带空格的目录中通过中文标题截图验收。诊断版另测了设置、正文、PSB 场景、WebP、立绘、快速存读档以及 BGM、音效和语音的解码打开。听感和全路线尚未验收。
+打包时把 [init.tjs](tools/portable/init.tjs) 放进 App 的 `Contents/Resources/`，签名前核对脚本加载顺序。默认关闭控制台文件日志。诊断时使用独立存档目录。正式启动器在带空格的目录中通过中文标题截图验收。诊断版另测了设置、正文、PSB 场景、WebP、立绘、快速存读档以及 BGM、音效和语音的解码打开。听感和全路线尚未验收。2027-01-02 修复 Metal 局部刷新黑块后，已用非 diag 构建替换正式 App 的 `Contents/MacOS/krkrsdl2`。
 
 首章角色 010 的基础图和编号表情已加载，观察到 000、010、090 切换。该版本的 `fgimage.xp3` 里以 `_1m.` 或 `_2a.` 命名的 24 个附加层都属于角色 011。010 的同名请求由游戏捕获，保留原处理，避免误用其他角色的图层。系统语音表偶有查找警告。
 

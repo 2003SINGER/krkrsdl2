@@ -58,10 +58,12 @@ EM_JS_DEPS(main, "$FS,$IDBFS");
 #define KRKRSDL2_WINDOW_SIZE_IS_LAYER_SIZE
 #endif
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 // By specification of SDL_RenderPresent, the backbuffer should be
 // considered invalidated after each call. This is required for
-// some renderers to be enabled.
+// some renderers to be enabled. macOS Metal is one of them: partial
+// present updates were observed to leave stale/black rectangles from
+// the previous backbuffer (e.g. a full-width 9px black band).
 #define KRKRSDL2_RENDERER_FULL_UPDATES
 #endif
 
