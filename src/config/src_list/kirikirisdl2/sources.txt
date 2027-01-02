@@ -12,7 +12,8 @@ external/krkrz/base/XP3Archive.cpp
 external/krkrz/extension/Extension.cpp
 external/krkrz/msg/MsgIntf.cpp
 external/krkrz/sound/MathAlgorithms.cpp
-external/krkrz/sound/OpusCodecDecoder.cpp
+src/plugins/portable-opus.cpp
+src/core/environ/sdl2/PortableScripts.cpp
 external/krkrz/sound/PhaseVocoderDSP.cpp
 external/krkrz/sound/PhaseVocoderFilter.cpp
 external/krkrz/sound/QueueSoundBufferImpl.cpp
@@ -98,6 +99,7 @@ external/krkrz/visual/LayerTreeOwnerImpl.cpp
 external/krkrz/visual/LoadJPEG.cpp
 external/krkrz/visual/LoadJXR.cpp
 external/krkrz/visual/LoadPNG.cpp
+src/core/environ/sdl2/PortableWebP.cpp
 external/krkrz/visual/LoadTLG.cpp
 external/krkrz/visual/NullDrawDevice.cpp
 external/krkrz/visual/PrerenderedFont.cpp

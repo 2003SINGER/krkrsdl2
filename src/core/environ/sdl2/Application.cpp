@@ -515,6 +515,14 @@ bool tTVPApplication::StartApplication( int argc, tjs_char* argv[] ) {
 						TVPAddImportantLog(ttstr(TJS_W("(info) [x55-compat] Registered built-in KAGParser native class")));
 					}
 				}
+                extern void TVPRegisterPortableImageHandlers();
+                TVPRegisterPortableImageHandlers();
+                extern void RegisterPortableScripts(iTJSDispatch2 *);
+                RegisterPortableScripts(global);
+#ifdef KRKRSDL2_PORTABLE_PSB
+                extern void RegisterPortablePsb(iTJSDispatch2 *);
+                RegisterPortablePsb(global);
+#endif
 				global->Release();
 			}
 			static const tjs_char *kX55CompatShim = TJS_W(
@@ -568,6 +576,13 @@ bool tTVPApplication::StartApplication( int argc, tjs_char* argv[] ) {
 			} catch (...) {
 				TVPAddImportantLog(ttstr(TJS_W("(warning) [x55-compat] Failed to install MenuItem shim")));
 			}
+            // Trusted launcher-selected scripts only. Never scan the game tree.
+            for (const auto *option : {TJS_W("-portable-init"), TJS_W("-portable-patch")})
+            {
+                tTJSVariant path;
+                if (TVPGetCommandLine(option, &path))
+                    TVPExecuteStorage(ttstr(path), nullptr, false, TJS_W(""));
+            }
 		}
 #endif
 		if(TVPProjectDirSelected) TVPInitializeStartupScript();

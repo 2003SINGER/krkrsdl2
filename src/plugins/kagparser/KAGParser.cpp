@@ -1846,12 +1846,20 @@ parse_start:
 							TVPExecuteExpression(exp, Owner, &val);
 							exp = val;
 
+							// KAGEX uses escape=false to insert executable tags.
+							tTJSVariant flag;
+							bool escapeBrackets = true;
+							if (TJS_SUCCEEDED(DicObj->PropGet(TJS_MEMBERMUSTEXIST, TJS_W("escape"), nullptr, &flag, DicObj)))
+							{
+							    const ttstr setting(flag);
+							    escapeBrackets = setting != TJS_W("false") && setting != TJS_W("0");
+							}
 							// count '['
 							const tjs_char *p = exp.c_str();
 							tjs_int r_count = 0;
 							while(*p)
 							{
-								if(*p == TJS_W('[')) r_count++;
+								if(escapeBrackets && *p == TJS_W('[')) r_count++;
 								p++;
 								r_count++;
 							}
@@ -1872,7 +1880,7 @@ parse_start:
 							p = exp.c_str();
 							while(*p)
 							{
-								if(*p == TJS_W('['))
+								if(escapeBrackets && *p == TJS_W('['))
 								{
 									*d = TJS_W('['); d++;
 									*d = TJS_W('['); d++;

@@ -1,0 +1,96 @@
+if (typeof System.addFont=="undefined") System.addFont = function(storage, extract=false){return Font.addFont(storage).count;};
+if (typeof Scripts.foreach=="undefined") Scripts.foreach = function(obj,fn,args*) {
+ var arr = [];
+ arr.assign(obj);
+ if (obj instanceof "Array") {
+    for(var i=0; i<arr.count; i++) fn(i,arr[i],args*);
+ } else {
+    for(var i=0; i<arr.count; i+=2) fn(arr[i],arr[i+1],args*);
+ }
+};
+if (typeof Scripts.getObjectKeys=="undefined") Scripts.getObjectKeys = function(obj) {
+ var pairs=[], keys=[];
+ pairs.assign(obj);
+ if(obj instanceof "Array") {
+    for(var i=0;i<pairs.count;i++) keys.add(i);
+ } else {
+    for(var i=0;i<pairs.count;i+=2) keys.add(pairs[i]);
+ }
+ return keys;
+};
+// CSVParser API: https://wamsoft.github.io/krkrz_dev/en/reference/CSVParser/
+if (typeof global.CSVParser=="undefined") {
+class CSVParser {
+ var dest, sep, nl, lines, pos, currentLineNumber;
+ function CSVParser(target=null, delimiter=44, newline="\r\n") {
+   dest=target; sep=typeof delimiter=="String"?delimiter:$delimiter; nl=newline;
+ }
+ function initStorage(path, mode=false) {
+   lines=[]; lines.load(path, typeof mode=="String"?mode:""); pos=currentLineNumber=0;
+ }
+ function init(text) {lines=[]; lines.split("\n",text); pos=currentLineNumber=0;}
+ function getNextLine() {
+   if(pos>=lines.count) return void;
+   var row=[], f="", quoted=false;
+   while(pos<lines.count) {
+     var line=lines[pos++];
+     for(var i=0;i<line.length;i++){
+       var c=line[i];
+       if(c=='"' && (quoted || f=="")){
+          if(quoted && line[i+1]=='"'){f+='"';i++;}
+          else quoted=!quoted;
+       } else if(!quoted && c==sep){row.add(f);f="";}
+       else if(c!="\r") f+=c;
+     }
+     if(!quoted) break;
+     f+=nl;
+   }
+   row.add(f); currentLineNumber++; return row;
+ }
+ function parse(text) {
+   if(text!==void) init(text);
+   while(pos<lines.count){
+     var row=getNextLine();
+     if(dest!=null) dest.doLine(row,currentLineNumber);
+     else doLine(row,currentLineNumber);
+   }
+ }
+ function parseStorage(path,mode=false){initStorage(path,mode);parse();}
+ function doLine(row,lineNo){}
+}
+}
+if (typeof Scripts.clone=="undefined") Scripts.clone=function(obj){
+ if(typeof obj!="Object" || obj===null)return obj;
+ if(obj instanceof "Array"){var a=[];a.assign(obj);return a;}
+ if(!(obj instanceof "Dictionary"))return obj;
+ var copy=%[];
+ (Dictionary.assign incontextof copy)(obj);
+ return copy;
+};
+if (typeof Scripts.getObjectCount=="undefined")
+ Scripts.getObjectCount=function(obj){return Scripts.getObjectKeys(obj).count;};
+if (typeof Array.save2=="undefined") Array.save2=Array.save;
+if (typeof Scripts.equalStruct=="undefined") Scripts.equalStruct=function(a,b,depth=0){
+ if(a===b)return true;
+ if(depth>32 || typeof a!="Object" || typeof b!="Object" || a===null || b===null)return false;
+ if((a instanceof "Array")!=(b instanceof "Array"))return false;
+ var keys=Scripts.getObjectKeys(a), others=Scripts.getObjectKeys(b);
+ if(keys.count!=others.count)return false;
+ for(var i=0;i<keys.count;i++){
+   var k=keys[i];
+   if(others.find(k)<0 || !Scripts.equalStruct(a[k],b[k],depth+1))return false;
+ }
+ return true;
+};
+
+// scriptsEx compatibility: inspect the closure object context of a function.
+if (typeof Scripts.isNullContext=="undefined" && typeof global._portableIsNullContext=="Object")
+ Scripts.isNullContext = function(obj){ return global._portableIsNullContext(obj); };
+if (typeof Scripts.getObjectContext=="undefined" && typeof global._portableGetObjectContext=="Object")
+ Scripts.getObjectContext = function(obj){ return global._portableGetObjectContext(obj); };
+
+// scriptsEx directory helpers used by KAG's addAutoPathRecursive.
+if (typeof Storages.dirlist=="undefined" && typeof global._portableDirlist=="Object")
+ Storages.dirlist = function(path){ return global._portableDirlist(path); };
+if (typeof Storages.isExistentDirectory=="undefined" && typeof global._portableIsExistentDirectory=="Object")
+ Storages.isExistentDirectory = function(path){ return global._portableIsExistentDirectory(path); };

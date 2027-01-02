@@ -1,0 +1,1053 @@
+// Portable TJS implementation of the TextRender.dll TextRenderBase class.
+//
+// The game's own system/TextRender.tjs extends TextRenderBase and supplies the
+// drawing layer and the onFontChange/onGetTextWidth/onGetGraphSize/onLabel/
+// onEval callbacks. This file only performs markup parsing, layout, timing and
+// link bookkeeping so those scripts can run without the Windows-only plugin.
+//
+// It is an independent implementation informed by the public TextRender
+// markup documentation and by 3c1u/TextRender's MIT/Apache-2.0 TextRenderBase
+// (https://github.com/3c1u/TextRender). No game resources are embedded here.
+
+// ---------------------------------------------------------------------------
+// small helpers (no for..in in TJS2; Dictionary -> Array via assign)
+// ---------------------------------------------------------------------------
+function trb_dictGet(d, key, def) {
+	if (d === void || d === null) return def;
+	var v = d[key];
+	if (v === void) return def;
+	return v;
+}
+function trb_dictHas(d, key) {
+	if (d === void || d === null) return false;
+	return d[key] !== void;
+}
+function trb_dictPairs(d) {
+	var a = [];
+	a.assign(d);
+	return a;
+}
+function trb_int(s) {
+	if (typeof s == "Number") return s;
+	if (typeof s == "Boolean") return s ? 1 : 0;
+	if (typeof s != "String") return 0;
+	var t = "" + s, neg = false, v = 0, any = false;
+	for (var i = 0; i < t.length; i++) {
+		var c = t.charAt(i);
+		if (c == "-" && !any) { neg = true; continue; }
+		if (c >= "0" && c <= "9") { v = v * 10 + "0123456789".indexOf(c); any = true; continue; }
+		if (c == " " || c == "\t") continue;
+		break;
+	}
+	return neg ? -v : v;
+}
+function trb_charAt(s, i) { return s.charAt(i); }
+function trb_isHighSurrogate(c) { return c >= "\uD800" && c <= "\uDBFF"; }
+function trb_isLowSurrogate(c) { return c >= "\uDC00" && c <= "\uDFFF"; }
+
+class TextRenderBase {
+	// ---- current font/style state (also read by TextRender.tjs) ----
+	var bold = false, italic = false, face = "user", fontSize = 24;
+	var chColor = 0xffffff, rubySize = 10, rubyOffset = -2;
+	var shadow = true, shadowColor = 0x000000, edge = false, edgeColor = 0x0080ff;
+	var lineSpacing = 6, pitch = 0, lineSize = 0, vertical = false;
+	var align = -1, valign = -1;
+	var antialiased = true;
+	var fontScale = 1.0, timeScale = 1.0;
+	var renderLines = 0;
+
+	// ---- defaults (set from MessageLayer through TextRender.tjs) ----
+	var defaultBold = false, defaultItalic = false, defaultFace = "user";
+	var defaultFontSize = 24, defaultBigFontSize = 36, defaultSmallFontSize = 18;
+	var defaultChColor = 0xffffff, defaultRubySize = 10, defaultRubyOffset = -2;
+	var defaultShadow = true, defaultShadowColor = 0x000000;
+	var defaultEdge = false, defaultEdgeColor = 0x0080ff;
+	var defaultLineSpacing = 6, defaultPitch = 0, defaultLineSize = 0;
+	var defaultAlign = -1, defaultValign = -1, defaultAntialiased = true;
+	var defaultFontScale = 1.0;
+	var userFace = "";
+	var forceRubyFontFace = "";
+	var edgeExtent = 1, edgeEmphasis = 512;
+	var shadowOffsetX = 2, shadowOffsetY = 2, shadowWidth = 0;
+
+	// ---- results read by TextRender.tjs ----
+	var renderOver = false, renderDelay = 0, renderText = "", renderCount = 0;
+	var renderLeft = 0, renderRight = 0, renderTop = 0, renderBottom = 0;
+
+	// ---- options ----
+	var _optFollowing = "%),:;]}｡｣ﾞﾟ。，、．：；゛゜ヽヾゝゞ々’”）〕］｝〉》」』】°′″℃￠％‰　!.?､･ｧｨｩｪｫｬｭｮｯｰ・？！ーぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ";
+	var _optLeading = "\\$([{｢‘“（〔［｛〈《「『【￥＄￡";
+	var _optBegin = "「『（‘“〔［｛〈《";
+	var _optEnd = "」』）’”〕］｝〉》";
+	var _optIgnoreDelay = false, _optIgnoreStyle = false, _optIgnoreSize = false;
+	var _optIgnoreColor = false, _optIgnoreType = false, _optIgnoreFace = false;
+	var _optIgnoreRuby = false, _optWordBreak = 1, _optWidthTimeScale = 0;
+	var _optKinsokuMax = 0, _optMarginRCh = 0;
+
+	// ---- layout state ----
+	var _boxW = 0, _boxH = 0;
+	var _items = [], _chars = [], _groups = [];
+	var _ruby = null;             // active ruby group
+	var _link = "";
+	var _indent = 0, _indentSet = false;
+	var _autoIndent = 0;
+	var _finalized = false;
+	var _overflow = false;
+	var _keyWaits = [];
+	var _charDelayMs = -1;        // -1 = use diff
+	var _speedPct = 100;
+	var _baseDiff = 0;
+	var _all = 0;
+	var _ignoreDelay = false;
+	var _delayCursor = 0;
+	var _fontDirty = false;
+	var _trbDiag = false;
+	var _ownFont = void;
+
+	// -----------------------------------------------------------------------
+	function TextRenderBase() {
+		this._syncDefaultsFromLayerIfNeeded();
+		this._resetState();
+		this._items = [];
+		this._chars = [];
+		this._groups = [];
+		this._keyWaits = [];
+		this._indent = 0;
+		this._indentSet = false;
+		this._indent = 0;
+		this._ruby = null;
+		this._link = "";
+		this._finalized = false;
+		this._overflow = false;
+		this._delayCursor = 0;
+		this._baseDiff = 0;
+		this._all = 0;
+		this._ignoreDelay = false;
+		this._charDelayMs = -1;
+		this._speedPct = 100;
+	}
+
+	function _syncDefaultsFromLayerIfNeeded() {
+	}
+
+	// Set defaults from a dictionary. Both TextRender's "defaultX" keys and
+	// plain MessageLayer-style keys are accepted.
+	function setDefault(d) {
+		if (d === void || d === null) return;
+		var map = %[
+			"bold"=>"defaultBold", "italic"=>"defaultItalic", "face"=>"defaultFace",
+			"fontsize"=>"defaultFontSize", "fontSize"=>"defaultFontSize", "size"=>"defaultFontSize",
+			"bigfontsize"=>"defaultBigFontSize", "bigFontSize"=>"defaultBigFontSize",
+			"smallfontsize"=>"defaultSmallFontSize", "smallFontSize"=>"defaultSmallFontSize",
+			"color"=>"defaultChColor", "chColor"=>"defaultChColor", "chcolor"=>"defaultChColor",
+			"rubysize"=>"defaultRubySize", "rubySize"=>"defaultRubySize",
+			"rubyoffset"=>"defaultRubyOffset", "rubyOffset"=>"defaultRubyOffset",
+			"shadow"=>"defaultShadow", "shadowcolor"=>"defaultShadowColor", "shadowColor"=>"defaultShadowColor",
+			"edge"=>"defaultEdge", "edgecolor"=>"defaultEdgeColor", "edgeColor"=>"defaultEdgeColor",
+			"linespacing"=>"defaultLineSpacing", "lineSpacing"=>"defaultLineSpacing",
+			"linesize"=>"defaultLineSize", "lineSize"=>"defaultLineSize",
+			"pitch"=>"defaultPitch", "align"=>"defaultAlign", "valign"=>"defaultValign"
+		];
+		var pairs = trb_dictPairs(d);
+		for (var i = 0; i < pairs.length; i += 2) {
+			var key = pairs[i], val = pairs[i + 1];
+			if (key == "defaultBold") this.defaultBold = val; 
+			else if (key == "defaultItalic") this.defaultItalic = val;
+			else if (key == "defaultFace") this.defaultFace = val;
+			else if (key == "defaultFontSize") this.defaultFontSize = trb_int(val);
+			else if (key == "defaultBigFontSize") this.defaultBigFontSize = trb_int(val);
+			else if (key == "defaultSmallFontSize") this.defaultSmallFontSize = trb_int(val);
+			else if (key == "defaultChColor") this.defaultChColor = trb_int(val);
+			else if (key == "defaultRubySize") this.defaultRubySize = trb_int(val);
+			else if (key == "defaultRubyOffset") this.defaultRubyOffset = trb_int(val);
+			else if (key == "defaultShadow") this.defaultShadow = val;
+			else if (key == "defaultShadowColor") this.defaultShadowColor = trb_int(val);
+			else if (key == "defaultEdge") this.defaultEdge = val;
+			else if (key == "defaultEdgeColor") this.defaultEdgeColor = trb_int(val);
+			else if (key == "defaultLineSpacing") this.defaultLineSpacing = trb_int(val);
+			else if (key == "defaultLineSize") this.defaultLineSize = trb_int(val);
+			else if (key == "defaultPitch") this.defaultPitch = trb_int(val);
+			else if (key == "defaultAlign") this.defaultAlign = trb_int(val);
+			else if (key == "defaultValign") this.defaultValign = trb_int(val);
+			else if (key == "defaultAntialiased") this.defaultAntialiased = val;
+			else {
+				var mapped = map[key];
+				if (mapped !== void) {
+					if (mapped == "defaultFace") this.defaultFace = val;
+					else if (mapped == "defaultBold") this.defaultBold = (val ? true : false);
+					else if (mapped == "defaultItalic") this.defaultItalic = (val ? true : false);
+					else if (mapped == "defaultShadow") this.defaultShadow = (val ? true : false);
+					else if (mapped == "defaultEdge") this.defaultEdge = (val ? true : false);
+					else if (mapped == "defaultAlign") this.defaultAlign = trb_int(val);
+					else if (mapped == "defaultValign") this.defaultValign = trb_int(val);
+					else if (mapped == "defaultChColor" || mapped == "defaultShadowColor" || mapped == "defaultEdgeColor") this[mapped] = trb_int(val);
+					else this[mapped] = trb_int(val);
+				}
+			}
+		}
+		this.resetFont();
+		this.resetStyle();
+	}
+
+	function setOption(d) {
+		if (d === void || d === null) return;
+		var keys = ["following", "leading", "begin", "end", "ignore_delay", "ignore_style",
+			"ignore_size", "ignore_color", "ignore_type", "ignore_face", "ignore_ruby",
+			"word_break", "width_time_scale", "kinsoku_max", "marginRCh", "locale"];
+		for (var i = 0; i < keys.length; i++) {
+			var k = keys[i];
+			if (!trb_dictHas(d, k)) continue;
+			var v = d[k];
+			if (k == "following") this._optFollowing = v;
+			else if (k == "leading") this._optLeading = v;
+			else if (k == "begin") this._optBegin = v;
+			else if (k == "end") this._optEnd = v;
+			else if (k == "ignore_delay") this._optIgnoreDelay = (v ? true : false);
+			else if (k == "ignore_style") this._optIgnoreStyle = (v ? true : false);
+			else if (k == "ignore_size") this._optIgnoreSize = (v ? true : false);
+			else if (k == "ignore_color") this._optIgnoreColor = (v ? true : false);
+			else if (k == "ignore_type") this._optIgnoreType = (v ? true : false);
+			else if (k == "ignore_face") this._optIgnoreFace = (v ? true : false);
+			else if (k == "ignore_ruby") this._optIgnoreRuby = (v ? true : false);
+			else if (k == "word_break") this._optWordBreak = trb_int(v);
+			else if (k == "width_time_scale") this._optWidthTimeScale = v;
+			else if (k == "kinsoku_max") this._optKinsokuMax = trb_int(v);
+			else if (k == "marginRCh") this._optMarginRCh = trb_int(v);
+		}
+	}
+
+	function setRenderSize(w, h) {
+		this._boxW = trb_int(w);
+		this._boxH = trb_int(h);
+	}
+
+	function _resetState() {
+		this.bold = this.defaultBold ? true : false;
+		this.italic = this.defaultItalic ? true : false;
+		this.face = this.defaultFace;
+		this.fontSize = this.defaultFontSize;
+		this.chColor = this.defaultChColor;
+		this.rubySize = this.defaultRubySize;
+		this.rubyOffset = this.defaultRubyOffset;
+		this.shadow = this.defaultShadow ? true : false;
+		this.shadowColor = this.defaultShadowColor;
+		this.edge = this.defaultEdge ? true : false;
+		this.edgeColor = this.defaultEdgeColor;
+		this.align = this.defaultAlign;
+		this.valign = this.defaultValign;
+		this.antialiased = this.defaultAntialiased;
+		this.fontScale = this.defaultFontScale;
+		this._fontDirty = true;
+	}
+
+	function resetFont() {
+		this.bold = this.defaultBold ? true : false;
+		this.italic = this.defaultItalic ? true : false;
+		this.face = this.defaultFace;
+		this.fontSize = this.defaultFontSize;
+		this.chColor = this.defaultChColor;
+		this.rubySize = this.defaultRubySize;
+		this.rubyOffset = this.defaultRubyOffset;
+		this.shadow = this.defaultShadow ? true : false;
+		this.shadowColor = this.defaultShadowColor;
+		this.edge = this.defaultEdge ? true : false;
+		this.edgeColor = this.defaultEdgeColor;
+		this._fontDirty = true;
+		this._notifyFontChange();
+	}
+
+	function resetStyle() {
+		this.align = this.defaultAlign;
+		this.valign = this.defaultValign;
+		this.lineSpacing = this.defaultLineSpacing;
+		this.pitch = this.defaultPitch;
+		this.lineSize = this.defaultLineSize;
+		this.fontScale = this.defaultFontScale;
+	}
+
+	function _notifyFontChange() {
+		if (this.onFontChange !== void && this.onFontChange !== null) {
+			try {
+				this.onFontChange(%[
+					"face" => this.face, "bold" => this.bold, "italic" => this.italic,
+					"vertical" => this.vertical, "fontSize" => this.fontSize
+				]);
+			} catch (e) {
+				Debug.message("TRB onFontChange error: " + e.message);
+			}
+		}
+	}
+
+	// Some scripts call TextRenderBase.setFont(dict) explicitly (the TJS
+	// subclass overrides setFont with a Font-object setter). A dictionary
+	// updates the current font state and notifies the drawing layer.
+	function setFont(arg) {
+		if (arg === void || arg === null) return;
+		if (typeof arg == "Object" && arg.face !== void) {
+			if (arg.face !== void) this.face = arg.face;
+			if (arg.bold !== void) this.bold = arg.bold ? true : false;
+			if (arg.italic !== void) this.italic = arg.italic ? true : false;
+			if (arg.fontSize !== void) this.fontSize = trb_int(arg.fontSize);
+			if (arg.vertical !== void) this.vertical = arg.vertical ? true : false;
+			this._notifyFontChange();
+		}
+	}
+
+	function clear() {
+		this._items = [];
+		this._chars = [];
+		this._groups = [];
+		this._keyWaits = [];
+		this._ruby = null;
+		this._link = "";
+		this._indent = 0;
+		this._autoIndent = 0;
+		this._finalized = false;
+		this._overflow = false;
+		this._delayCursor = 0;
+		this._charDelayMs = -1;
+		this._speedPct = 100;
+		this.renderOver = false;
+		this.renderDelay = 0;
+		this.renderText = "";
+		this.renderCount = 0;
+		this.renderLeft = this.renderRight = this.renderTop = this.renderBottom = 0;
+		this._resetState();
+		this.resetStyle();
+		this._notifyFontChange();
+	}
+
+
+	// -----------------------------------------------------------------------
+	// measuring
+	// -----------------------------------------------------------------------
+	function _measure(text, size) {
+		if (text == "") return 0;
+		var w = void;
+		if (this.onGetTextWidth !== void && this.onGetTextWidth !== null) {
+			try { w = this.onGetTextWidth(text, size); } catch (e) { w = void; }
+		}
+		if (w === void || typeof w != "Number") {
+			// fallback: use our own Font object
+			if (this._ownFont === void) {
+				try { this._ownFont = new Font(); } catch (e) { this._ownFont = null; }
+			}
+			if (this._ownFont !== void && this._ownFont !== null) {
+				try {
+					var f = this._ownFont;
+					f.height = size;
+					if (this.face !== void) f.face = this.face;
+					f.bold = this.bold ? true : false;
+					f.italic = this.italic ? true : false;
+					w = f.getTextWidth(text);
+				} catch (e) { w = void; }
+			}
+		}
+		if (w === void || typeof w != "Number") {
+			// last resort: rough CJK width heuristic
+			var units = 0;
+			for (var i = 0; i < text.length; i++) {
+				var c = text.charAt(i);
+				units += (c < "\u0100" ? 0.5 : 1.0);
+			}
+			w = Math.round(units * size);
+		}
+		if (w < 0) w = 0;
+		return Math.round(w);
+	}
+
+	function _state() {
+		return %[
+			"b" => this.bold ? true : false, "i" => this.italic ? true : false,
+			"f" => this.face, "sz" => this.fontSize, "c" => this.chColor,
+			"e" => this.edge ? true : false, "ec" => this.edgeColor,
+			"s" => this.shadow ? true : false, "sc" => this.shadowColor,
+			"v" => this.vertical ? true : false, "l" => this._link
+		];
+	}
+
+	// -----------------------------------------------------------------------
+	// parsing
+	// -----------------------------------------------------------------------
+	function _visibleCount() { return this._items.length - this._markerCount; }
+	var _markerCount = 0;
+
+	function _addGlyph(text, graph) {
+		var st = this._state();
+		var w = 0, sz = Math.round(st.sz * (this.fontScale ? this.fontScale : 1.0));
+		if (graph) {
+			var info = void;
+			if (this.onGetGraphSize !== void && this.onGetGraphSize !== null) {
+				try { info = this.onGetGraphSize(text); } catch (e) { info = void; }
+			}
+			if (info !== void && info !== null) {
+				w = trb_int(trb_dictGet(info, "width", 0));
+				sz = trb_int(trb_dictGet(info, "height", 0));
+			}
+		} else {
+			w = this._measure(text, sz);
+		}
+		var g = %[
+			"t" => text, "w" => w, "sz" => sz, "g" => graph ? true : false,
+			"b" => st.b, "i" => st.i, "f" => st.f, "c" => st.c,
+			"e" => st.e, "ec" => st.ec, "s" => st.s, "sc" => st.sc,
+			"v" => st.v, "l" => st.l, "rw" => 0, "rg" => -1,
+			"delay" => 0, "kw" => false
+		];
+		this._items.add(g);
+		if (this._ruby !== null) {
+			this._ruby.glyphs.add(g);
+			this._ruby.remaining--;
+			if (this._ruby.remaining <= 0) this._finishRuby();
+		}
+		return g;
+	}
+
+	function _addMarker(m) {
+		m["m"] = true;
+		this._items.add(m);
+		this._markerCount++;
+	}
+
+	function _beginRuby(text, count) {
+		if (count < 1) count = 1;
+		if (this._ruby !== null) this._finishRuby();
+		this._ruby = %["text" => text, "remaining" => count, "glyphs" => []];
+	}
+
+	function _finishRuby() {
+		if (this._ruby === null) return;
+		var r = this._ruby;
+		this._ruby = null;
+		if (r.glyphs.length > 0) {
+			var idx = this._groups.length;
+			r["index"] = idx;
+			this._groups.add(r);
+			for (var i = 0; i < r.glyphs.length; i++) r.glyphs[i]["rg"] = idx;
+		}
+	}
+
+	function _parseText(text) {
+		if (text === void || text === null) return;
+		text = "" + text;
+		var len = text.length;
+		var i = 0;
+		while (i < len) {
+			var ch = text.charAt(i);
+			var code = ch;
+			if (ch == "%") {
+				i++;
+				if (i >= len) break;
+				var c = text.charAt(i);
+				if (c == "f") {
+					var name = "";
+					i++;
+					while (i < len && text.charAt(i) != ";") { name += text.charAt(i); i++; }
+					if (i < len) i++;
+					if (!this._optIgnoreFace) this.face = name;
+					this._notifyFontChange();
+				} else if (c == "b" || c == "i" || c == "s" || c == "e") {
+					i++;
+					var flag = false, other = false;
+					if (i < len) {
+						var v = text.charAt(i);
+						if (v == "0") flag = false;
+						else if (v == "1") flag = true;
+						else other = true;
+						if (v != ";") i++;
+					} else other = true;
+					if (!this._optIgnoreType) {
+						if (c == "b") this.bold = other ? (this.defaultBold ? true : false) : flag;
+						else if (c == "i") this.italic = other ? (this.defaultItalic ? true : false) : flag;
+						else if (c == "s") this.shadow = other ? (this.defaultShadow ? true : false) : flag;
+						else this.edge = other ? (this.defaultEdge ? true : false) : flag;
+						this._notifyFontChange();
+					}
+				} else if (c == "n") {
+					i++;
+					if (!this._optIgnoreType) { this.bold = false; this.italic = false; this._notifyFontChange(); }
+				} else if (c == "r") {
+					i++;
+					this.resetFont();
+				} else if (c == "B" || c == "S") {
+					i++;
+					if (!this._optIgnoreSize) {
+						var base = this.defaultFontSize;
+						var val = (c == "B") ? this.defaultBigFontSize : this.defaultSmallFontSize;
+						if (!val || val <= 0) val = (c == "B") ? Math.round(base * 150 / 100) : Math.round(base * 75 / 100);
+						this.fontSize = val;
+						this._notifyFontChange();
+					}
+				} else if (c == "C" || c == "R" || c == "L") {
+					i++;
+					if (!this._optIgnoreStyle) {
+						this.align = (c == "C") ? 0 : ((c == "R") ? 1 : -1);
+					}
+				} else if (c == "l") {
+					// %l{name}; starts a link, %l; ends it
+					i++;
+					if (i < len && text.charAt(i) == "{") {
+						i++;
+						var ln = "";
+						while (i < len && text.charAt(i) != "}") { ln += text.charAt(i); i++; }
+						if (i < len) i++;
+						if (i < len && text.charAt(i) == ";") i++;
+						this._link = ln;
+					} else {
+						if (i < len && text.charAt(i) == ";") i++;
+						this._link = "";
+					}
+				} else if (c == "p") {
+					i++;
+					if (i < len && text.charAt(i) == ";") {
+						i++;
+						if (!this._optIgnoreStyle) this.pitch = this.defaultPitch;
+					} else {
+						var pv = "", pneg = false;
+						while (i < len) {
+							var pc = text.charAt(i);
+							if (pc == "-") { pneg = !pneg; i++; continue; }
+							if (pc >= "0" && pc <= "9") { pv += pc; i++; continue; }
+							if (pc == ";") { i++; break; }
+							break;
+						}
+						var pnum = pv == "" ? 0 : trb_int(pv);
+						if (pneg) pnum = -pnum;
+						if (!this._optIgnoreStyle) this.pitch = pnum;
+					}
+				} else if (c == "d" || c == "a" || c == "w" || c == "t" || c == "D") {
+					i++;
+					var dval = "", dneg = false;
+					var label = "";
+					if (c == "D" && i < len && text.charAt(i) == "$") {
+						i++;
+						while (i < len && text.charAt(i) != ";") { label += text.charAt(i); i++; }
+						if (i < len) i++;
+					} else {
+						while (i < len) {
+							var dc = text.charAt(i);
+							if (dc == "-") { dneg = !dneg; i++; continue; }
+							if (dc >= "0" && dc <= "9") { dval += dc; i++; continue; }
+							if (dc == ";") { i++; break; }
+							break;
+						}
+					}
+					var dn = dval == "" ? 0 : trb_int(dval);
+					if (dneg) dn = -dn;
+					if (c == "d") {
+						this._speedPct = dn;
+					} else if (c == "a") {
+						this._charDelayMs = dn;
+					} else if (c == "w") {
+						this._addMarker(%["wait" => dn, "kind" => "chars"]);
+					} else if (c == "t") {
+						this._addMarker(%["wait" => dn, "kind" => "ms"]);
+					} else if (c == "D") {
+						if (label != "") this._addMarker(%["sync" => label, "kind" => "label"]);
+						else this._addMarker(%["sync" => dn, "kind" => "ms"]);
+					}
+				} else if (c >= "0" && c <= "9") {
+					var sn = "";
+					while (i < len && text.charAt(i) >= "0" && text.charAt(i) <= "9") { sn += text.charAt(i); i++; }
+					if (i < len && text.charAt(i) == ";") i++;
+					if (!this._optIgnoreSize) {
+						var pct = trb_int(sn);
+						this.fontSize = Math.round(this.defaultFontSize * pct / 100);
+						this._notifyFontChange();
+					}
+				} else {
+					// unknown control: skip the character
+					i++;
+				}
+				continue;
+			}
+			if (ch == "\\") {
+				i++;
+				if (i >= len) break;
+				var e = text.charAt(i);
+				if (e == "n") { this._finishRuby(); this._addMarker(%["nl" => true]); i++; continue; }
+				if (e == "i") { this._addMarker(%["indent" => "set"]); i++; continue; }
+				if (e == "r") { this._addMarker(%["indent" => "reset"]); i++; continue; }
+				if (e == "w") { this._addGlyph(" ", false); i++; continue; }
+				if (e == "t") {
+					this._addGlyph(" ", false); this._addGlyph(" ", false);
+					this._addGlyph(" ", false); this._addGlyph(" ", false);
+					i++; continue;
+				}
+				if (e == "k") { this._finishRuby(); this._addMarker(%["key" => true]); i++; continue; }
+				if (e == "x") { i++; continue; }
+				// escaped literal character
+				this._addGlyph(e, false);
+				i++;
+				continue;
+			}
+			if (ch == "\n") {
+				this._finishRuby();
+				this._addMarker(%["nl" => true]);
+				i++;
+				continue;
+			}
+			if (ch == "\r") { i++; continue; }
+			if (ch == "[") {
+				i++;
+				var rb = "";
+				var rc = 0;
+				while (i < len && text.charAt(i) != "]") {
+					var bch = text.charAt(i);
+					if (bch == ",") {
+						var num = "";
+						var j = i + 1;
+						while (j < len && text.charAt(j) >= "0" && text.charAt(j) <= "9") { num += text.charAt(j); j++; }
+						if (num != "" && j < len && text.charAt(j) == "]") {
+							rc = trb_int(num);
+							i = j;
+							break;
+						}
+					}
+					rb += bch;
+					i++;
+				}
+				if (i < len && text.charAt(i) == "]") i++;
+				if (!this._optIgnoreRuby) {
+					if (rc <= 0) rc = 1;
+					this._beginRuby(rb, rc);
+				}
+				continue;
+			}
+			if (ch == "#") {
+				i++;
+				var hex = "";
+				while (i < len && text.charAt(i) != ";") {
+					var hc = text.charAt(i);
+					if ((hc >= "0" && hc <= "9") || (hc >= "a" && hc <= "f") || (hc >= "A" && hc <= "F")) {
+						hex += hc; i++;
+					} else {
+						// tolerate stray chars
+						i++;
+					}
+				}
+				if (i < len && text.charAt(i) == ";") i++;
+				if (!this._optIgnoreColor) {
+					if (hex == "") this.chColor = this.defaultChColor;
+					else {
+						var color = 0;
+						for (var k = 0; k < hex.length; k++) {
+							var hc2 = hex.charAt(k);
+							var hv = "0123456789abcdef".indexOf(hc2.toLowerCase());
+							if (hv < 0) hv = 0;
+							color = (color * 16) + hv;
+						}
+						this.chColor = color;
+					}
+				}
+				continue;
+			}
+			if (ch == "&") {
+				i++;
+				var gn = "";
+				while (i < len && text.charAt(i) != ";") { gn += text.charAt(i); i++; }
+				if (i < len) i++;
+				this._finishRuby();
+				this._addGlyph(gn, true);
+				continue;
+			}
+			if (ch == "$") {
+				i++;
+				var en = "";
+				while (i < len && text.charAt(i) != ";") { en += text.charAt(i); i++; }
+				if (i < len) i++;
+				var ev = void;
+				if (this.onEval !== void && this.onEval !== null) {
+					try { ev = this.onEval(en); } catch (e2) { ev = void; }
+				}
+				if (ev !== void && ev !== null) {
+					var es = "" + ev;
+					// evaluated text is inserted literally (no markup)
+					var savedRuby = this._ruby;
+					this._ruby = null;
+					for (var ei = 0; ei < es.length; ei++) this._addGlyph(es.charAt(ei), false);
+					this._ruby = savedRuby;
+				}
+				continue;
+			}
+			if (ch == " " || ch == "\t") {
+				// regular space
+				this._addGlyph(ch, false);
+				i++;
+				continue;
+			}
+			// surrogate pairs
+			if (trb_isHighSurrogate(code) && i + 1 < len) {
+				var lo = text.charAt(i + 1);
+				if (trb_isLowSurrogate(lo)) {
+					this._addGlyph(text.charAt(i) + text.charAt(i + 1), false);
+					i += 2;
+					continue;
+				}
+			}
+			this._addGlyph(ch, false);
+			i++;
+		}
+		this._finishRuby();
+	}
+
+	// -----------------------------------------------------------------------
+	// public render API
+	// -----------------------------------------------------------------------
+	function render(text, autoIndent, diff, all, same) {
+		this._baseDiff = trb_int(diff);
+		this._all = trb_int(all);
+		if (autoIndent !== void) this._autoIndent = trb_int(autoIndent);
+		this._ignoreDelay = this._optIgnoreDelay || this._baseDiff <= 0;
+		this._finalized = false;
+		this._parseText(text);
+		return !this._overflow;
+	}
+
+	function newline() {
+		this._finishRuby();
+		this._addMarker(%["nl" => true]);
+		this._finalized = false;
+	}
+
+	function done() {
+		this._finalize();
+	}
+
+	// -----------------------------------------------------------------------
+	// layout
+	// -----------------------------------------------------------------------
+	function _isFollowing(ch) {
+		if (ch == "" || ch.length != 1) return false;
+		return this._optFollowing.indexOf(ch) >= 0;
+	}
+	function _isLeading(ch) {
+		if (ch == "" || ch.length != 1) return false;
+		return this._optLeading.indexOf(ch) >= 0;
+	}
+
+	function _delayStep(g) {
+		if (this._ignoreDelay) return 0;
+		if (this._charDelayMs >= 0) return this._charDelayMs;
+		var unit = this._baseDiff;
+		unit = Math.round(unit * this._speedPct / 100);
+		// Width based timing: option value is a scale; 0 disables.
+		var scale = this._optWidthTimeScale;
+		if (scale && typeof scale == "Number" && scale != 0) {
+			var ref = this.fontSize > 0 ? this.fontSize : 24;
+			var ratio = g.w / ref;
+			if (ratio < 0.5) ratio = 0.5;
+			if (ratio > 2) ratio = 2;
+			unit = Math.round(unit * ratio * scale);
+		}
+		return unit;
+	}
+
+	function _finalize() {
+		if (this._finalized) return;
+		this._finalizeRubyPending();
+		// build lines
+		var lines = [];
+		var cur = [];
+		var curW = 0;
+		var lineStartX = 0;
+		var indent = 0;
+		var align = this.defaultAlign;
+		var y = 0;
+		var firstLine = true;
+		var keyWaitCount = 0;
+		var delay = 0;
+		var over = false;
+		var renderText = "";
+		var allChars = [];
+		var groups = this._groups;
+		// reset per-group char references (we use glyph objects directly)
+		var lineAlign = this.align;
+		var lineSpacing = this.lineSpacing;
+		var pitch = this.pitch;
+		var maxW = this._boxW;
+
+		var flushLine = false;
+		for (var i = 0; i < this._items.length; i++) {
+			var it = this._items[i];
+			if (it.m) {
+				if (it.nl) {
+					this._commitLine(lines, cur, curW, indent, align, y, lineSpacing, pitch);
+					var h = this._lineHeight(cur);
+					y += h + lineSpacing;
+					cur = []; curW = 0; firstLine = false; indent = (this._indentSet ? this._indent : 0);
+					align = this.align;
+					renderText += "\n";
+					continue;
+				}
+				if (it.indent == "set") {
+					this._indentSet = true;
+					this._indent = (firstLine ? 0 : indent) + curW;
+					continue;
+				}
+				if (it.indent == "reset") {
+					this._indentSet = false;
+					this._indent = 0;
+					continue;
+				}
+				if (it.key) {
+					// wait before the next character; store the number of
+					// characters already present in this line + previous lines
+					var sofar = allChars.length + cur.length;
+					this._keyWaits.add(%["pos" => sofar + 1, "delay" => delay]);
+					continue;
+				}
+				if (it.wait !== void) {
+					if (!this._ignoreDelay) {
+						if (it.kind == "chars") delay += Math.round(this._baseDiff * it.wait);
+						else delay += it.wait;
+					}
+					continue;
+				}
+				if (it.sync !== void) {
+					if (!this._ignoreDelay) {
+						if (it.kind == "ms") delay = it.sync;
+						else {
+							var lt = 0;
+							if (this.onLabel !== void && this.onLabel !== null) {
+								try { lt = trb_int(this.onLabel(it.sync)); } catch (e) { lt = 0; }
+							}
+							delay = lt;
+						}
+					}
+					continue;
+				}
+				continue;
+			}
+			// glyph
+			var g = it;
+			var adv = g.w + pitch;
+			// line breaking
+			if (maxW > 0 && cur.length > 0 && (curW + adv > maxW)) {
+				var prev = cur[cur.length - 1];
+				var allowOver = false;
+				if (!g.g && this._isFollowing(g.t)) allowOver = true;
+				if (prev && !prev.g && this._isLeading(prev.t)) allowOver = true;
+				if (!allowOver) {
+					this._commitLine(lines, cur, curW, indent, align, y, lineSpacing, pitch);
+					var h2 = this._lineHeight(cur);
+					y += h2 + lineSpacing;
+					cur = []; curW = 0; firstLine = false;
+					indent = (this._indentSet ? this._indent : 0);
+					align = this.align;
+				}
+			}
+			g["x"] = curW;
+			g["y"] = y;
+			g["line"] = lines.length;
+			g["delay"] = delay;
+			delay += this._delayStep(g);
+			cur.add(g);
+			curW += adv;
+			renderText += g.g ? "" : g.t;
+			if (g.g) { /* graphic characters are not part of renderText */ }
+		}
+		// final line
+		if (cur.length > 0 || lines.length == 0) {
+			this._commitLine(lines, cur, curW, indent, align, y, lineSpacing, pitch);
+		}
+		var totalH = y + (cur.length > 0 ? this._lineHeight(cur) : 0);
+
+		// flatten characters and compute position based on alignment
+		var chars = [];
+		for (var li = 0; li < lines.length; li++) {
+			var L = lines[li];
+			var startX = L.indent;
+			var lineW = L.width - L.pitch; // trailing pitch is not visual width
+			if (lineW < 0) lineW = 0;
+			if (L.align == 0) startX += Math.round((maxW - lineW) / 2);
+			else if (L.align == 1) startX += (maxW - lineW);
+			if (startX < 0) startX = 0;
+			var xx = startX;
+			for (var ci = 0; ci < L.glyphs.length; ci++) {
+				var gg = L.glyphs[ci];
+				gg["x"] = xx;
+				xx += gg.w + L.pitch;
+				chars.add(gg);
+			}
+		}
+
+		// ruby entries: attach to the first character of each group
+		for (var gi = 0; gi < groups.length; gi++) {
+			var grp = groups[gi];
+			if (grp.glyphs.length == 0) continue;
+			var first = grp.glyphs[0];
+			var last = grp.glyphs[grp.glyphs.length - 1];
+			var groupW = 0;
+			for (var gi2 = 0; gi2 < grp.glyphs.length; gi2++) {
+				groupW += grp.glyphs[gi2].w;
+				if (gi2 > 0) groupW += pitch;
+			}
+			var rtext = grp.text;
+			if (rtext == "") continue;
+			var rsize = this.rubySize > 0 ? this.rubySize : 10;
+			rsize = Math.round(rsize * (this.fontScale ? this.fontScale : 1.0));
+			var rwidths = [];
+			var rtotal = 0;
+			for (var ri = 0; ri < rtext.length; ri++) {
+				var rw = this._measure(rtext.charAt(ri), rsize);
+				rwidths.add(rw);
+				rtotal += rw;
+			}
+			var rx = Math.round((groupW - rtotal) / 2);
+			var ry = -(rsize) + this.rubyOffset;
+			var rarr = [];
+			for (var rj = 0; rj < rtext.length; rj++) {
+				var baseF = first.f;
+				var face = baseF;
+				if (this.forceRubyFontFace !== void && this.forceRubyFontFace != "") face = this.forceRubyFontFace;
+				rarr.add(%[
+					"t" => rtext.charAt(rj), "w" => rwidths[rj], "sz" => rsize,
+					"x" => rx, "y" => ry, "g" => false,
+					"b" => first.b, "i" => first.i, "f" => face, "c" => first.c,
+					"e" => first.e, "ec" => first.ec, "s" => first.s, "sc" => first.sc,
+					"v" => false, "l" => first.l, "rw" => 0, "rg" => -1,
+					"delay" => first.delay, "kw" => false
+				]);
+				rx += rwidths[rj];
+			}
+			first["ruby"] = rarr;
+		}
+
+		this._chars = chars;
+		this.renderOver = over;
+		this.renderDelay = this._ignoreDelay ? 0 : delay;
+		this.renderText = renderText;
+		this.renderCount = chars.length;
+		this.renderLeft = 0; this.renderTop = 0;
+		this.renderRight = (maxW > 0 ? maxW : Math.round(this._maxRight(chars)));
+		this.renderBottom = Math.round(totalH);
+		this._finalized = true;
+		this._lastDelay = delay;
+		if (this._trbDiag) {
+			Debug.message("TRB layout chars=" + chars.length + " delay=" + this.renderDelay +
+				" box=" + maxW + "x" + this._boxH + " h=" + totalH);
+		}
+	}
+
+	function _finalizeRubyPending() {
+		if (this._ruby !== null) this._finishRuby();
+	}
+
+	function _maxRight(chars) {
+		var m = 0;
+		for (var i = 0; i < chars.length; i++) {
+			var r = chars[i].x + chars[i].w;
+			if (r > m) m = r;
+		}
+		return m;
+	}
+
+	function _lineHeight(glyphs) {
+		var h = 0;
+		for (var i = 0; i < glyphs.length; i++) if (glyphs[i].sz > h) h = glyphs[i].sz;
+		if (h <= 0) h = this.fontSize > 0 ? this.fontSize : 24;
+		return h;
+	}
+
+	function _commitLine(lines, glyphs, width, indent, align, y, lineSpacing, pitch) {
+		if (glyphs.length == 0 && lines.length > 0) return;
+		lines.add(%["glyphs" => glyphs, "width" => width, "indent" => indent, "align" => align, "y" => y, "pitch" => pitch]);
+	}
+
+	// -----------------------------------------------------------------------
+	// result API
+	// -----------------------------------------------------------------------
+	function _serializeChar(g) {
+		var d = %[
+			"text" => g.t, "x" => g.x, "y" => g.y, "cw" => g.w, "size" => g.sz,
+			"color" => g.c, "bold" => g.b, "italic" => g.i, "vertical" => g.v,
+			"face" => g.f, "graph" => g.g, "link" => g.l, "delay" => g.delay
+		];
+		if (g.e) { d["edge"] = true; d["edgeColor"] = g.ec; } else { d["edge"] = false; d["edgeColor"] = g.ec; }
+		if (g.s) { d["shadow"] = true; d["shadowColor"] = g.sc; } else { d["shadow"] = false; d["shadowColor"] = g.sc; }
+		if (g.ruby !== void) d["ruby"] = g.ruby;
+		return d;
+	}
+
+	function getCharacters(start, end) {
+		this._finalize();
+		start = trb_int(start); end = trb_int(end);
+		if (end <= 0 || end > this._chars.length) end = this._chars.length;
+		if (start < 0) start = 0;
+		var out = [];
+		for (var i = start; i < end; i++) out.add(this._serializeChar(this._chars[i]));
+		return out;
+	}
+
+	function calcShowCount(time) {
+		this._finalize();
+		time = trb_int(time);
+		if (this.renderDelay <= 0) return this._chars.length;
+		var n = 0;
+		for (var i = 0; i < this._chars.length; i++) {
+			if (this._chars[i].delay <= time) n++;
+			else break;
+		}
+		return n;
+	}
+
+	function getKeyWait() {
+		this._finalize();
+		var out = [];
+		for (var i = 0; i < this._keyWaits.length; i++) {
+			out.add(%["pos" => this._keyWaits[i].pos, "time" => this._keyWaits[i].delay, "delay" => this._keyWaits[i].delay]);
+		}
+		return out;
+	}
+
+	function getDelayLabelTime(name) {
+		if (this.onLabel !== void && this.onLabel !== null) {
+			try { return trb_int(this.onLabel(name)); } catch (e) { return 0; }
+		}
+		return 0;
+	}
+
+	function getLinkRects(link) {
+		this._finalize();
+		var rects = [];
+		var i = 0;
+		while (i < this._chars.length) {
+			var g = this._chars[i];
+			if (g.l == "" || (link !== void && link !== null && link != "" && g.l != link)) { i++; continue; }
+			var name = g.l;
+			var left = g.x, top = g.y, right = g.x + g.w, bottom = g.y + g.sz;
+			var j = i + 1;
+			while (j < this._chars.length && this._chars[j].l == name && this._chars[j].y == g.y) {
+				var gj = this._chars[j];
+				if (gj.x + gj.w > right) right = gj.x + gj.w;
+				if (gj.y + gj.sz > bottom) bottom = gj.y + gj.sz;
+				j++;
+			}
+			rects.add(%["link" => name, "left" => left, "top" => top, "width" => right - left, "height" => bottom - top]);
+			i = j;
+		}
+		return rects;
+	}
+
+	function isLinkContains(link, x, y) {
+		var rects = this.getLinkRects(link);
+		for (var i = 0; i < rects.length; i++) {
+			var r = rects[i];
+			if (link !== void && link !== "" && r.link != link) continue;
+			if (x >= r.left && x < r.left + r.width && y >= r.top && y < r.top + r.height) return true;
+		}
+		return false;
+	}
+
+	function getLinkOfPosition(x, y) {
+		var rects = this.getLinkRects();
+		for (var i = 0; i < rects.length; i++) {
+			var r = rects[i];
+			if (x >= r.left && x < r.left + r.width && y >= r.top && y < r.top + r.height) return r.link;
+		}
+		return "";
+	}
+
+	function hasLink() { this._finalize(); for (var i = 0; i < this._chars.length; i++) if (this._chars[i].l != "") return true; return false; }
+}

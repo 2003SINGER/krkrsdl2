@@ -16,7 +16,40 @@ krkrsdl2 "$ROOT/Game/data.xp3" "-datapath=$ROOT/Save/" -debugwin=no
 
 Windows 先核对所用宿主的[启动参数解析](src/core/base/sdl2/SysInitImpl.cpp)和[特殊路径处理](src/core/environ/sdl2/ApplicationSpecialPath.h)，确认 `-datapath=` 作为一个参数传入并保留末尾分隔符。记录实际工程目录、`System.exePath` 和存档落点。Mac 的可执行文件位于 .app 内，脚本用该路径拼资源目录时应检查实际查找位置。
 
-遇到“成员不存在”先找第一条异常和所需插件。当前样本仍缺 `TextRenderBase`，关闭调试窗口后退出码为零也不能证明进了标题。`OPTION_ENABLE_PORTABLE_KAG` 是非 Windows 实验选项。旧版 FreeType 类型兼容属于编译修复，Windows DLL 也无法直接供 Mac 加载。单作脚本可参考 [X55 适配记录](https://github.com/2003SINGER/x55-krkr)，需验证 XP3 与外部资源的实际查找优先级。尚未交付可玩的单作 .app。
+遇到“成员不存在”先找第一条异常和所需插件。`OPTION_ENABLE_PORTABLE_KAG` 是非 Windows 实验选项。旧版 FreeType 类型兼容属于编译修复，Windows DLL 也无法直接供 Mac 加载。单作脚本可参考 [X55 适配记录](https://github.com/2003SINGER/x55-krkr)，需验证 XP3 与外部资源的实际查找优先级。
+
+## macOS 便携 KAG：野良 2 KR 版（2027-01-02）
+
+`dev/portable-kag` 已在 macOS 上用**非 diag** 的 `krkrsdl2` 封装出可玩 App（位于游戏目录的 `【KR】野良与皇女与流浪猫之心2.app`），`diag` 的自动点击和截图代码没有进入 App。启动器按上方目录约定工作：App 父目录为根，`Game/` 原样保留，`Save/` 为存档，`Patches/common/` 放兼容脚本与由 PIMG/PSB 资源转出的 PNG。`Contents/Resources/init.tjs` 只加载 `-portable-assets` 下的 `kag.tjs`、`TextRenderBase.tjs`、`compat.tjs`，不扫描游戏目录中的其他脚本。
+
+构建（macOS）：
+
+```sh
+cd /Users/2003singer/Personal/Projects/KiriKiri
+B=../games/TEMP/portable
+cmake -S . -B "$B/kag-on" \
+  -DOPTION_ENABLE_PORTABLE_KAG=ON \
+  -DARTEMIS_PSB_ROOT="$PWD/../artemis-compat/src"
+cmake --build "$B/kag-on" --target krkrsdl2 -j6
+```
+
+本次验证通过：标题与中文设置界面、正文推进、PSB 场景读取、背景 WebP、立绘资源加载、BGM/SE/语音（本作 `.ogg` 实际是 Ogg Opus）、快速存档与快速读档。仍存在的非致命警告来自游戏自身的“差分”叠加层查找和 `sysvoice` 系统语音表（被脚本捕获，正文可继续）；角色叠加差分层可能不完整，完整立绘表现还需继续核对。
+
+为 macOS 便携 KAG 增加的通用内容：
+
+- `src/core/environ/sdl2/PortablePsb.cpp`：可选读取 PSB 场景数据（`-DARTEMIS_PSB_ROOT` 启用）。
+- `src/core/environ/sdl2/PortableWebP.cpp`：macOS 用系统 ImageIO 解码扩展名为 `.png` 的 WebP；仅覆盖 `.png` 加载器并在内容为 WebP 时分派，普通 PNG 仍走原加载器。
+- `src/plugins/portable-opus.cpp`：内置 Opus 解码器同时接受 `.ogg`（本作音频扩展名与编码不一致）。
+- `src/core/environ/sdl2/PortableScripts.cpp`：补齐 scriptsEx 的 `Scripts.isNullContext` / `Scripts.getObjectContext` 与 `Storages.dirlist` / `Storages.isExistentDirectory`。
+- `tools/portable/TextRenderBase.tjs`：为游戏自带的 `TextRender.tjs` 提供 TJS 版排版/计时/链接基类，替代 Windows 的 `textrender.dll`。
+- `tools/portable/kag.tjs`：CSVParser、Scripts、字体及上述脚本接口的便携补丁。
+- `tools/portable/Launcher.swift`：只调用显式传入的 init/patch 和 `Patches/common` 资源的本地启动器。
+
+### 许可证注意
+
+- 启用 `ARTEMIS_PSB_ROOT` 会把 [artemis-compat](../artemis-compat)（**GPL-3.0**）的 `pack/psb.cpp` 编入可执行文件；此时分发包含该解析器的 App 必须按 GPL-3.0 履行源码提供等义务。若要以本仓库的 MIT 许可分发，请不要启用这个可选 PSB 依赖，或改用许可兼容的 PSB 读取器。
+- 其余改动为 MIT 许可；`tools/portable/TextRenderBase.tjs` 是独立 TJS 实现，参考了公开的 TextRender 格式文档与 [3c1u/TextRender](https://github.com/3c1u/TextRender)（MIT/Apache-2.0），详见 `tools/portable/THIRD_PARTY_NOTICES.md`。
+- 系统 ImageIO、CoreGraphics、CoreFoundation 是 macOS 系统框架，不随仓库分发。没有引入 wuvorbis（本作音频实际为 Opus，直接使用 `external/krkrz` 内置 Opus 解码器）。
 
 ## 便携游戏目录
 

@@ -7,8 +7,28 @@ from pathlib import Path
 probe = """
 if (typeof global.KAGParser == "undefined") System.exit(42);
 if (typeof global.MenuItem == "undefined") System.exit(43);
+if (global.patchMarker != 7) System.exit(48);
+var values = %["left"=>2, "right"=>3];
+var keys = Scripts.getObjectKeys(values);
+if (keys.count != 2 || keys.find("left") < 0) System.exit(49);
+var csv = new CSVParser(null,44);
+csv.init('one,"two,three",four');
+var row = csv.getNextLine();
+if (row.count != 3 || row[1] != "two,three") System.exit(50);
+if (typeof System.addFont != "Object") System.exit(51);
 var parser = new KAGParser();
+parser.loadScenario("embed.ks");
+if (parser.getNextTag().tagname != "testtag") System.exit(52);
 parser.clear();
+parser.loadScenario("literal.ks");
+if (parser.getNextTag().tagname != "ch") System.exit(53);
+parser.clear();
+var record = %[];
+Scripts.foreach(values,function(k,v,out){out[k]=v;},record);
+if (!Scripts.equalStruct(record,Scripts.clone(values))) System.exit(54);
+if (Scripts.getObjectCount(record)!=2) System.exit(55);
+var rows = ["test"];
+rows.save2(System.dataPath+"check.cfu");
 var root = new MenuItem(null, "parent");
 var child = new MenuItem(null, "child");
 root.add(child);
@@ -26,8 +46,18 @@ for binary, script in [(on, probe), (off, control)]:
     with tempfile.TemporaryDirectory(prefix="KAG probe ") as temp:
         folder = Path(temp).resolve()
         (folder / "startup.tjs").write_text(script, encoding="ascii")
-        result = subprocess.run([Path(binary).resolve(), folder, "-datapath=" + str(folder) + "/",
+        options = []
+        if script == probe:
+            helper = Path(__file__).resolve().parents[1] / "tools/portable/kag.tjs"
+            patch = folder / "test patch.tjs"
+            patch.write_text("var patchMarker = 7;", encoding="ascii")
+            (folder / "embed.ks").write_text("""[emb escape=false exp="'[testtag]'"]""")
+            (folder / "literal.ks").write_text("""[emb exp="'[testtag]'"]""")
+            options = [f"-portable-init={helper}", f"-portable-patch={patch}"]
+        result = subprocess.run([Path(binary).resolve(), folder, *options, "-datapath=" + str(folder) + "/",
                                  "-debugwin=no"], cwd=folder, timeout=20)
         if result.returncode != 41:
             raise SystemExit(f"{binary} returned {result.returncode}, expected 41")
+        if script == probe and not (folder / "check.cfu").stat().st_size:
+            raise SystemExit("empty config")
         print(f"{binary} passed")
