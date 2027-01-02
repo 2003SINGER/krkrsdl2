@@ -29,7 +29,7 @@ Windows 先核对所用宿主的[启动参数解析](src/core/base/sdl2/SysInitI
 - 根因：`KRKRSDL2_RENDERER_FULL_UPDATES` 此前只在 `__linux__` 定义。SDL 规范规定 `SDL_RenderPresent` 之后 backbuffer 内容失效；macOS 的 Metal renderer 确实不保留上一帧。非 full 路径只在 dirty rect 恰好覆盖整个逻辑画面时才清屏，否则仅上传并绘制 dirty rect，下一帧的其余区域就会读到陈旧或全黑的 backbuffer。
 - 证据：在隐藏窗口、强制真实窗口尺寸 1280×803（逻辑 1920×1080）下，用 `SDL_RenderReadPixels` 在 `SDL_RenderPresent` 前采样最终渲染目标，并保存同帧 CPU surface 作为对照。`diag`（修复前）在 224 帧里，帧 157、171、180、181、182 出现整行 1280 像素宽、9 像素高的纯黑带（输出 y=471–479），而 CPU surface 同一区域有正常画面；`diag-full`（同一源码定义 `KRKRSDL2_RENDERER_FULL_UPDATES`）在 221 帧里没有该黑带。两轮都覆盖标题、点击进入正文和正文推进。用户删除的原始五张截图无法复查；本次自动流程稳定复现的是同一 backbuffer 失效机制下的全宽黑带，截图中更大的底部缺口没有在本次 56 秒流程中逐一复现。
 - 修复：将 `KRKRSDL2_RENDERER_FULL_UPDATES` 的启用条件扩展为 `__linux__ || __APPLE__`。full 路径每帧清空整个目标并绘制完整纹理；纹理本身跨帧保留最后一次局部上传的结果，因此不再依赖 Present 后 backbuffer 的内容。Linux 行为不变，其他平台未改动。
-- 验证：重新构建**非 diag** 运行时时已移除所有 `KR_DIAG` / 自动点击 / 最终帧采样代码；`tests/portable-kag.py` 在 ON 构建与匹配的 OFF 构建上均通过。受“不要抢占前台焦点”的约束，本次没有启动可见窗口或正式 App 做最终肉眼验收，正式 App 的实际显示与全屏/缩放路径仍待用户在后台限制解除后检查。
+- 验证：重新构建**非 diag** 运行时时已移除所有 `KR_DIAG` / 自动点击 / 最终帧采样代码；`tests/portable-kag.py` 在 ON 构建与匹配的 OFF 构建上均通过。受“不要抢占前台焦点”的约束，全部对照测试均使用隐藏窗口，没有做受控的可见窗口/肉眼验收；正式 App 的实际显示与全屏/缩放路径仍待检查。
 
 构建（macOS）：
 
