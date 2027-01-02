@@ -25,7 +25,7 @@ Windows 先核对所用宿主的[启动参数解析](src/core/base/sdl2/SysInitI
 构建（macOS）：
 
 ```sh
-cd /Users/2003singer/Personal/Projects/KiriKiri
+# 从仓库根目录构建，按本机布局调整相邻仓库和构建目录。
 B=../games/TEMP/portable
 cmake -S . -B "$B/kag-on" \
   -DOPTION_ENABLE_PORTABLE_KAG=ON \
@@ -33,7 +33,11 @@ cmake -S . -B "$B/kag-on" \
 cmake --build "$B/kag-on" --target krkrsdl2 -j6
 ```
 
-本次验证通过：标题与中文设置界面、正文推进、PSB 场景读取、背景 WebP、立绘资源加载、BGM/SE/语音（本作 `.ogg` 实际是 Ogg Opus）、快速存档与快速读档。仍存在的非致命警告来自游戏自身的“差分”叠加层查找和 `sysvoice` 系统语音表（被脚本捕获，正文可继续）；角色叠加差分层可能不完整，完整立绘表现还需继续核对。
+打包时把 [init.tjs](tools/portable/init.tjs) 放进 App 的 `Contents/Resources/`，签名前核对脚本加载顺序。默认关闭控制台文件日志。诊断时使用独立存档目录。正式启动器在带空格的目录中通过中文标题截图验收。诊断版另测了设置、正文、PSB 场景、WebP、立绘、快速存读档以及 BGM、音效和语音的解码打开。听感和全路线尚未验收。
+
+首章角色 010 的基础图和编号表情已加载，观察到 000、010、090 切换。该版本的 `fgimage.xp3` 里以 `_1m.` 或 `_2a.` 命名的 24 个附加层都属于角色 011。010 的同名请求由游戏捕获，保留原处理，避免误用其他角色的图层。系统语音表偶有查找警告。
+
+[macOS 对照测试](.github/workflows/portable-kag.yml) 在同一份源码上分别设置 `OPTION_ENABLE_PORTABLE_KAG=ON` 和 `OFF`，关闭 App bundle，使用独立构建目录。运行 `python3 tests/portable-kag.py build-ON/krkrsdl2 build-OFF/krkrsdl2`。测试使用临时样例，覆盖启动顺序、脚本接口、存档写入和关闭时的隔离。CI 无需游戏资源或 Artemis，PSB 场景需在本地另测。
 
 为 macOS 便携 KAG 增加的通用内容：
 

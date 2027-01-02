@@ -1,0 +1,36 @@
+name: Portable KAG
+on:
+  push:
+    branches: [dev/portable-kag]
+  pull_request:
+    paths:
+      - '.github/workflows/portable-kag.yml'
+      - 'CMakeLists.txt'
+      - 'src/**'
+      - 'external/**'
+      - 'tools/portable/**'
+      - 'tests/portable-kag.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  paired-probe:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Build both configurations from this checkout
+        run: |
+          for mode in ON OFF; do
+            cmake -S . -B "build-$mode" -G Ninja \
+              -DCMAKE_POLICY_VERSION_MINIMUM=3.12 -DCMAKE_BUILD_TYPE=Release \
+              -DOPTION_BUILD_MACOS_BUNDLE=OFF -DOPTION_ENABLE_PORTABLE_KAG="$mode"
+            cmake --build "build-$mode" --target krkrsdl2 --parallel 4
+          done
+      - name: Verify launch scripts and disabled control
+        run: python3 tests/portable-kag.py build-ON/krkrsdl2 build-OFF/krkrsdl2

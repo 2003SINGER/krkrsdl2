@@ -1,4 +1,5 @@
 """Pass two desktop binaries, built with OPTION_ENABLE_PORTABLE_KAG ON and OFF."""
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -7,6 +8,8 @@ from pathlib import Path
 probe = """
 if (typeof global.KAGParser == "undefined") System.exit(42);
 if (typeof global.MenuItem == "undefined") System.exit(43);
+if (typeof global.TextRenderBase == "undefined") System.exit(56);
+if (typeof Storages.dirlist != "Object") System.exit(57);
 if (global.patchMarker != 7) System.exit(48);
 var values = %["left"=>2, "right"=>3];
 var keys = Scripts.getObjectKeys(values);
@@ -48,16 +51,24 @@ for binary, script in [(on, probe), (off, control)]:
         (folder / "startup.tjs").write_text(script, encoding="ascii")
         options = []
         if script == probe:
-            helper = Path(__file__).resolve().parents[1] / "tools/portable/kag.tjs"
+            portable = Path(__file__).resolve().parents[1] / "tools/portable"
+            assets = folder / "Patches/common"
+            assets.mkdir(parents=True)
+            for name in ("kag.tjs", "TextRenderBase.tjs"):
+                shutil.copyfile(portable / name, assets / name)
+            (assets / "compat.tjs").write_text("var initMarker = 6;", encoding="ascii")
             patch = folder / "test patch.tjs"
-            patch.write_text("var patchMarker = 7;", encoding="ascii")
+            patch.write_text("var patchMarker = initMarker + 1;", encoding="ascii")
             (folder / "embed.ks").write_text("""[emb escape=false exp="'[testtag]'"]""")
             (folder / "literal.ks").write_text("""[emb exp="'[testtag]'"]""")
-            options = [f"-portable-init={helper}", f"-portable-patch={patch}"]
+            options = [f"-portable-init={portable / 'init.tjs'}", f"-portable-assets={assets}/",
+                       f"-portable-patch={patch}"]
         result = subprocess.run([Path(binary).resolve(), folder, *options, "-datapath=" + str(folder) + "/",
                                  "-debugwin=no"], cwd=folder, timeout=20)
         if result.returncode != 41:
             raise SystemExit(f"{binary} returned {result.returncode}, expected 41")
         if script == probe and not (folder / "check.cfu").stat().st_size:
             raise SystemExit("empty config")
+        if list(folder.glob("*.console.log")):
+            raise SystemExit("unexpected console log in save directory")
         print(f"{binary} passed")

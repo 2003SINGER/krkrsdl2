@@ -1,0 +1,6 @@
+// Portable KiriKiri launcher init: load trusted compatibility scripts from
+// the game's Patches/common directory (passed as -portable-assets).
+var _assets = System.getArgument("-portable-assets");
+Scripts.execStorage(_assets + "kag.tjs");
+Scripts.execStorage(_assets + "TextRenderBase.tjs");
+Scripts.execStorage(_assets + "compat.tjs");
